@@ -103,11 +103,15 @@ def _start(host: str, log: Path) -> subprocess.Popen:
         )
 
 
-def ensure(host: str, port: int, domain: str) -> tuple[str, str]:
-    """Deja el túnel funcionando si se puede. Devuelve (estado final, qué se hizo)."""
+def ensure(host: str, port: int, domain: str, progress=None) -> tuple[str, str]:
+    """Deja el túnel funcionando si se puede. Devuelve (estado final, qué se hizo).
+
+    `progress(texto)`, si se pasa, recibe en qué va mientras repara («túnel caído; levantándolo…»)."""
+    progress = progress or (lambda text: None)
     current = state(port, domain)
     if current == UP:
         return UP, "túnel arriba"
+    progress("túnel colgado; reiniciándolo…" if current == HUNG else "túnel caído; levantándolo…")
 
     action = "estaba caído"
     if current == HUNG:

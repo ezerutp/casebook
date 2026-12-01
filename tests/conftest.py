@@ -41,7 +41,7 @@ def _sin_notificaciones(monkeypatch):
 def _sin_tuneles_reales(monkeypatch):
     """Ningún test toca túneles reales: por defecto el túnel 'está arriba'."""
     monkeypatch.setattr(os_tunnel, "state", lambda port, domain: os_tunnel.UP)
-    monkeypatch.setattr(os_tunnel, "ensure", lambda host, port, domain: (os_tunnel.UP, "túnel arriba"))
+    monkeypatch.setattr(os_tunnel, "ensure", lambda host, port, domain, progress=None: (os_tunnel.UP, "túnel arriba"))
     opensearch._last_ok.clear()
 
 

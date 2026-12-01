@@ -561,23 +561,16 @@ def cmd_setup(args: argparse.Namespace) -> int:
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
+    from . import live
+
     cfg = config.load()
     only_prereqs = getattr(args, "requisitos", False)
-    print("Requisitos")
-    checks = doctor.check_prereqs(cfg)
-    _print_checks(checks, with_name=False)
+    print("Requisitos", flush=True)
+    checks = live.run_prereqs(doctor.prereq_steps(cfg), verbose=getattr(args, "detalle", False))
     if not only_prereqs:
-        print("\nConexiones")
-        connections = doctor.run(cfg)
-        _print_checks(connections, with_name=True)
-        checks += connections
+        print("\nConexiones", flush=True)
+        checks += live.run_connections(cfg)
     return 1 if any(c.status == doctor.FAIL for c in checks) else 0
-
-
-def _print_checks(checks: list, with_name: bool) -> None:
-    marks = {doctor.OK: "✓", doctor.WARN: "!", doctor.FAIL: "✗"}
-    for c in checks:
-        print(f"  {marks[c.status]} {c.name:<28} {c.detail}" if with_name else f"  {marks[c.status]} {c.detail}")
 
 
 def cmd_export(args: argparse.Namespace) -> int:
@@ -807,6 +800,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("doctor", help="revisa requisitos (ssh, hosts, credenciales, alias) y conexiones; repara túneles")
     p.add_argument("--requisitos", action="store_true", help="solo los requisitos de la máquina, sin probar sesiones")
+    p.add_argument("--detalle", action="store_true", help="lista también los requisitos que están bien")
     p.set_defaults(func=cmd_doctor)
 
     p = sub.add_parser("export", help="exporta una sesión a Markdown")
