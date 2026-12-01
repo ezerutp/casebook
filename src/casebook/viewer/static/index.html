@@ -2,7 +2,10 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f6f7">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a0b">
+  <meta name="color-scheme" content="dark light">
   <title>casebook</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
@@ -17,16 +20,16 @@
 
   <nav class="rail" aria-label="Secciones">
     <a href="#/sessions" class="nav-item" data-view="sessions" aria-current="page" data-tip="Sesiones" data-tip-place="right">
-      <span class="nav-icon" data-icon="sessions" aria-hidden="true"></span><span class="sr-only">Sesiones</span><span class="nav-count" id="session-count" hidden></span>
+      <span class="nav-icon" data-icon="sessions" aria-hidden="true"></span><span class="nav-label">Sesiones</span><span class="nav-count" id="session-count" hidden></span>
     </a>
     <a href="#/knowledge" class="nav-item" data-view="knowledge" data-tip="Conocimiento" data-tip-place="right">
-      <span class="nav-icon" data-icon="db" aria-hidden="true"></span><span class="sr-only">Conocimiento</span>
+      <span class="nav-icon" data-icon="db" aria-hidden="true"></span><span class="nav-label">Conocimiento</span>
     </a>
     <a href="#/skills" class="nav-item" data-view="skills" data-tip="Skills" data-tip-place="right">
-      <span class="nav-icon" data-icon="skills" aria-hidden="true"></span><span class="sr-only">Skills</span><span class="nav-badge" id="skills-badge" hidden></span>
+      <span class="nav-icon" data-icon="skills" aria-hidden="true"></span><span class="nav-label">Skills</span><span class="nav-badge" id="skills-badge" hidden></span>
     </a>
     <a href="#/settings" class="nav-item" data-view="settings" data-tip="Ajustes" data-tip-place="right">
-      <span class="nav-icon" data-icon="settings" aria-hidden="true"></span><span class="sr-only">Ajustes</span>
+      <span class="nav-icon" data-icon="settings" aria-hidden="true"></span><span class="nav-label">Ajustes</span>
     </a>
   </nav>
 
@@ -38,7 +41,24 @@
       <button id="onboarding-dismiss" class="ghost">Ahora no</button>
     </section>
     <div id="sessions-view" class="console">
+      <section class="m-cases" id="m-cases" aria-labelledby="m-cases-title">
+        <header class="m-cases-head">
+          <svg class="m-logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 20H2z" fill="currentColor"/></svg>
+          <h1 id="m-cases-title">Casos</h1>
+          <span class="grow"></span>
+          <button class="m-fab" id="m-palette" aria-label="Comandos y búsqueda en todas las sesiones"><span class="btn-icon" data-icon="plus" aria-hidden="true"></span></button>
+        </header>
+        <label class="m-search"><span class="btn-icon" data-icon="os" aria-hidden="true"></span>
+          <input type="search" id="m-search" placeholder="Buscar caso, consulta o nota" aria-label="Buscar caso, consulta o nota" enterkeyhint="search" autocomplete="off" spellcheck="false"></label>
+        <div class="m-chips" id="m-chips" role="group" aria-label="Filtrar casos"></div>
+        <div class="m-list" id="m-list"></div>
+      </section>
       <section class="list-col" aria-label="Consultas de la sesión">
+        <div class="m-nav">
+          <a class="m-back" href="#/sessions"><span class="btn-icon" data-icon="chevron" aria-hidden="true"></span>Casos</a>
+          <span class="grow"></span>
+          <button class="m-more" id="m-more" aria-label="Acciones de la sesión" aria-expanded="false">⋯</button>
+        </div>
         <header class="session-head" id="session-head">
           <p class="empty">Todavía no hay sesiones. Pídele a Claude que investigue un caso, por ejemplo: «Investiga <span class="card-example">CASO-1234</span>». Aquí verás las consultas y los hallazgos.</p>
         </header>
@@ -56,8 +76,12 @@
           </div>
           <p class="conc-text"></p>
         </footer>
+        <button class="primary m-new-query" id="m-new-query"><span class="btn-icon" data-icon="spark" aria-hidden="true"></span><span>Nueva consulta</span></button>
       </section>
       <section class="inspector" id="inspector" aria-label="Detalle">
+        <div class="m-nav">
+          <button class="m-back" id="m-back-case"><span class="btn-icon" data-icon="chevron" aria-hidden="true"></span><span class="m-back-label">Caso</span></button>
+        </div>
         <div class="inspector-empty" id="inspector-empty"><p class="empty">Elige una consulta de la lista para ver su resultado.</p></div>
         <ul class="cards" id="cards"></ul>
         <aside class="summary" id="summary" aria-label="Resumen de la sesión" hidden>
@@ -169,6 +193,7 @@
 
   <footer class="statusbar" aria-label="Estado">
     <button class="sb-conns" id="sb-conns" aria-expanded="false" aria-controls="conn-pop" data-tip="Estado de las conexiones"></button>
+    <button class="sb-msum" id="sb-msum" aria-controls="conn-pop"><span class="sb-dot" aria-hidden="true"></span><span class="sb-msum-text">conexiones</span></button>
     <span class="sb-when"><span id="conn-when"></span><button class="icon-btn" id="recheck" data-tip="Revisar las conexiones ahora" aria-label="Revisar las conexiones ahora"></button></span>
     <span class="grow"></span>
     <button class="sb-item sb-slack" id="sb-slack" aria-expanded="false" aria-controls="slack-pop" hidden><span class="sb-dot" aria-hidden="true"></span><span class="sb-slack-text">slack</span></button>

@@ -200,6 +200,7 @@ const SESSIONS_PER_PAGE = 20;
 function renderSessions() {
   $("#session-count").textContent = state.sessions.length || "";
   renderTabs();
+  if (typeof renderMobileCases === "function") renderMobileCases();
   renderSessionFilters();
   const nav = $("#sessions");
   // Mismo orden que /api/sessions, también al recibir actividad por SSE.
@@ -1542,7 +1543,7 @@ function setupRuns(card, qid, p) {
     btn.hidden = !can || (btn.dataset.window === "shift" && p.tool !== "cw_query");
     btn.addEventListener("click", () => repeatQuery(qid, btn.dataset.window, btn));
   });
-  if (p.tool === "cw_query") $(".repeat[data-window='same'] span:last-child", el).textContent = "Re-ejecutar misma ventana";
+  if (p.tool === "cw_query") $(".repeat[data-window='same']", el).dataset.tip = "Re-ejecutar con la misma ventana de tiempo";
   const edit = $(".edit-run", el);
   edit.hidden = !can;
   edit.addEventListener("click", () => window.manualEditor?.openFrom(qid));
@@ -1797,7 +1798,8 @@ function makeRow(el) {
   row.tabIndex = -1;
   row.innerHTML = `<span class="r-st" aria-hidden="true"></span><span class="r-svc"></span><span class="r-env"></span>
     <span class="r-q"><span class="r-pin" aria-hidden="true" hidden>${ICONS.pin}</span><span class="r-text"></span></span>
-    <span class="r-rows n"></span><span class="r-ms n"></span><time class="r-time n"></time>`;
+    <span class="r-rows n"></span><span class="r-ms n"></span><time class="r-time n"></time>
+    <span class="r-meta"><span class="r-meta-text"></span><span class="r-tag" hidden>tuya</span></span>`;
   row.addEventListener("click", () => selectCard(row.dataset.key));
   rows.set(el, row);
   return row;
@@ -1814,7 +1816,7 @@ function syncRow(row) {
   }
   const q = state.cards.get(el.dataset.key);
   const cls = el.classList;
-  let st = "ok", svc = el.dataset.kind || "", env = "", text = "", rowsN = "", ms = "";
+  let st = "ok", svc = el.dataset.kind || "", env = "", text = "", rowsN = "", ms = "", meta = "";
   if (q) {
     st = el.dataset.status || q.status;
     svc = q.svc || q.p.tool;
@@ -1822,27 +1824,35 @@ function syncRow(row) {
     text = q.p.purpose || q.p.tool;
     rowsN = q.status === "ok" && q.rows != null ? String(q.rows) : "";
     ms = msText(q.ms);
+    const secs = q.ms == null ? "" : q.ms >= 1000 ? `${(q.ms / 1000).toFixed(1)} s` : `${q.ms} ms`;
+    const label = { running: "corriendo", failed: "error", waiting: "esperando aprobación", rejected: "rechazada" }[st];
+    meta = [label || (rowsN && `${rowsN} ${rowsN === "1" ? "fila" : "filas"}`), secs].filter(Boolean).join(" · ");
     row.dataset.tone = env ? envTone(env) : "";
   } else if (cls.contains("run")) {
     st = cls.contains("running") ? "running" : cls.contains("failed") ? "failed" : "ok";
     svc = "auto";
+    meta = "análisis de Slack";
     text = $(".purpose", el).textContent;
   } else if (cls.contains("health")) {
     st = cls.contains("has-fail") ? "failed" : "ok";
     svc = "conn";
+    meta = "estado de conexiones";
     text = $(".purpose", el).textContent;
   } else if (cls.contains("draft")) {
     st = "note";
     svc = "draft";
+    meta = "para copiar";
     text = $(".purpose", el).textContent;
   } else if (cls.contains("note")) {
     st = "note";
     svc = "note";
+    meta = cls.contains("slack-analysis") ? "conclusión del análisis" : "nota de Claude";
     text = $(".note-text", el)?.textContent || $(".slack-summary", el)?.textContent || $(".purpose", el).textContent;
     row.classList.add("is-note");
   } else {
     st = el.dataset.error === "1" ? "failed" : "slack";
     svc = "slack";
+    meta = "mensaje del canal";
     text = $(".slack-quote", el)?.textContent || $(".purpose", el).textContent;
   }
   row.dataset.st = st;
@@ -1855,6 +1865,8 @@ function syncRow(row) {
   $(".r-rows", row).textContent = rowsN || (q ? "–" : "");
   $(".r-ms", row).textContent = ms;
   $(".r-time", row).textContent = el.dataset.at || $("time", el)?.textContent || "";
+  $(".r-meta-text", row).textContent = meta;
+  $(".r-tag", row).hidden = el.dataset.origin !== "manual";
   const label = { running: "corriendo", ok: "ok", failed: "error", waiting: "esperando aprobación", rejected: "rechazada" }[st];
   row.title = [label, text].filter(Boolean).join(" · ");
 }
@@ -1906,7 +1918,11 @@ function selectCard(key, { quiet = false } = {}) {
   if (state.selected !== prev) $("#inspector").scrollTop = 0;
   if (!quiet && state.current != null && currentView() === "sessions") {
     const hash = `#/sessions/${state.current}${state.selected ? `/${state.selected}` : ""}`;
-    if (location.hash !== hash) history.replaceState(null, "", hash);
+    if (location.hash !== hash) {
+      if (isMobile() && state.selected) history.pushState({ mobile: true }, "", hash);
+      else history.replaceState(null, "", hash);
+    }
+    setMobileScreen();
   }
 }
 
@@ -2094,6 +2110,7 @@ function tableBlock({ name, columns, rows }, queryEl) {
         r.forEach((v, i) => {
           const td = document.createElement("td");
           td.textContent = cell(v);
+          td.dataset.col = columns[i];
           if (numeric[i]) td.className = "num";
           row.append(td);
         });
@@ -2191,6 +2208,12 @@ function renderHealth(h) {
     return span;
   }));
   const bad = items.filter((c) => c.status !== "ok");
+  const failing = items.filter((c) => c.status === "fail").length;
+  const msum = $("#sb-msum");
+  msum.dataset.state = !items.length ? "unknown" : failing ? "fail" : bad.length ? "warn" : "ok";
+  $(".sb-msum-text", msum).textContent = !items.length ? "conexiones sin revisar"
+    : failing ? `${failing} ${failing === 1 ? "conexión falla" : "conexiones fallan"}`
+    : bad.length ? `${bad.length} con aviso` : "conexiones ok";
   bar.dataset.tip = items.length
     ? (bad.length ? bad.map((c) => `${connName(c.name)}: ${words[c.status]}`).join("\n") + "\nClic: ver el detalle" : "Todo ok. Clic: ver el detalle")
     : "Sin chequeos todavía";
@@ -2241,6 +2264,7 @@ const popovers = (() => {
 const connPanel = (() => {
   const summary = $("#conn-summary");
   $("#sb-conns").addEventListener("click", () => popovers.toggle($("#conn-pop"), $("#sb-conns")));
+  $("#sb-msum").addEventListener("click", () => popovers.toggle($("#conn-pop"), $("#sb-msum")));
   function update(items) {
     const count = (st) => items.filter((c) => c.status === st).length;
     const bad = count("fail"), warn = count("warn"), unknown = count("unknown"), ok = count("ok");
@@ -2251,7 +2275,7 @@ const connPanel = (() => {
     if (ok) parts.push(`<span class="sum ok">${ICONS.ok}${ok}</span>`);
     summary.innerHTML = parts.join("");
   }
-  return { update, expand: () => popovers.show($("#conn-pop"), $("#sb-conns")) };
+  return { update, expand: () => popovers.show($("#conn-pop"), isMobile() ? $("#sb-msum") : $("#sb-conns")) };
 })();
 
 // Corre doctor en el servidor (sin reparar túneles). Lo usan el panel lateral y Ajustes.
@@ -2339,6 +2363,7 @@ function currentView() {
 function showView(view) {
   $("#sessions-view").hidden = view !== "sessions";
   document.body.dataset.view = view;
+  setMobileScreen();
   $("#settings-view").hidden = view !== "settings";
   $("#skills-view").hidden = view !== "skills";
   $("#knowledge-view").hidden = view !== "knowledge";
@@ -2366,13 +2391,14 @@ function route() {
     return;
   }
   const id = sessionFromHash();
+  setMobileScreen();
   if (id == null) {
-    // "#/sessions" a secas (el link de la barra): vuelve a la sesión que estaba abierta.
-    if (state.current != null) history.replaceState(null, "", `#/sessions/${state.current}`);
+    // "#/sessions" a secas (el link del rail): en escritorio vuelve a la sesión abierta; en mobile es la lista.
+    if (state.current != null && !isMobile()) history.replaceState(null, "", `#/sessions/${state.current}`);
     return;
   }
   if (id !== state.current) openSession(id);
-  else focusCard(cardKeyFromHash());
+  else if (cardKeyFromHash()) focusCard(cardKeyFromHash());
 }
 
 window.addEventListener("hashchange", route);
@@ -2633,6 +2659,140 @@ const palette = (() => {
   return { open, close };
 })();
 
+// --- mobile: tres pantallas, Casos → Caso → Consulta ----------------------------------------------------------
+// La pantalla sale de la dirección: #/sessions (casos), #/sessions/<id> (el caso), #/sessions/<id>/<clave> (la
+// consulta). Así el «atrás» del teléfono vuelve un paso. Debajo de 760 px; en escritorio no cambia nada.
+const mobileQuery = window.matchMedia("(max-width: 760px)");
+const isMobile = () => mobileQuery.matches;
+
+function setMobileScreen() {
+  const view = currentView();
+  const id = view === "sessions" ? sessionFromHash() : null;
+  document.body.dataset.mscreen = view !== "sessions" ? "other" : id == null ? "cases" : cardKeyFromHash() ? "query" : "case";
+  const session = currentSession();
+  $(".m-back-label").textContent = session ? session.card || session.name : "Caso";
+  $(".list-col").classList.remove("menu-open");
+  $("#m-more").setAttribute("aria-expanded", "false");
+}
+mobileQuery.addEventListener("change", () => {
+  setMobileScreen();
+  renderMobileCases();
+});
+
+// «‹ SUP-42»: si se llegó desde el caso, atrás; si se abrió el link directo, al caso.
+$("#m-back-case").addEventListener("click", () => {
+  if (history.state?.mobile) history.back();
+  else location.hash = `#/sessions/${state.current}`;
+});
+$("#m-new-query").addEventListener("click", () => window.manualEditor?.openNew());
+$("#m-palette").addEventListener("click", () => palette.open());
+// «⋯» del caso: muestra las acciones de la sesión (resumen, consulta, card, Markdown) y el loop.
+$("#m-more").addEventListener("click", (e) => {
+  const open = !$(".list-col").classList.contains("menu-open");
+  $(".list-col").classList.toggle("menu-open", open);
+  e.currentTarget.setAttribute("aria-expanded", String(open));
+});
+
+// La lista de casos: filtros propios (todos, cards, slack, errores), búsqueda y agrupada por día.
+const mobileCases = { filter: "all", text: "", hits: [] };
+const M_FILTERS = [
+  { key: "all", label: "todos", test: () => true },
+  { key: "card", label: "cards", test: (s) => sessionOrigin(s) === "card" },
+  { key: "slack", label: "slack", test: (s) => sessionOrigin(s) === "slack" },
+  { key: "errors", label: "errores", test: (s) => s.errors > 0 },
+];
+
+function caseState(s) {
+  if (s.id === state.analyzingSession || (s.id === state.current && Object.values(state.stats).some((st) => st.running)))
+    return { label: "en curso", tone: "running" };
+  if (s.errors) return { label: "con errores", tone: "fail" };
+  if (["completed", "stopped"].includes(s.loop?.status)) return { label: "cerrado", tone: "closed" };
+  return { label: "", tone: "ok" };
+}
+
+function dayLabel(ts) {
+  const d = new Date(ts);
+  const today = new Date();
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return "hoy";
+  if (d.toDateString() === yesterday.toDateString()) return "ayer";
+  return dayFmt.format(d);
+}
+
+function renderMobileCases() {
+  const list = $("#m-list");
+  if (!list || !isMobile()) return;
+  const text = mobileCases.text.toLowerCase();
+  const byText = state.sessions.filter((s) => !text || `${s.card || ""} ${s.name}`.toLowerCase().includes(text));
+  $("#m-chips").replaceChildren(...M_FILTERS.map((f) => {
+    const b = document.createElement("button");
+    b.className = `m-chip m-chip-${f.key}`;
+    b.setAttribute("aria-pressed", String(mobileCases.filter === f.key));
+    b.textContent = `${f.label} ${byText.filter(f.test).length}`;
+    b.addEventListener("click", () => {
+      mobileCases.filter = f.key;
+      renderMobileCases();
+    });
+    return b;
+  }));
+  const test = M_FILTERS.find((f) => f.key === mobileCases.filter).test;
+  const shown = byText.filter(test);
+  const parts = [];
+  let day = null;
+  for (const s of shown) {
+    const label = dayLabel(s.last_event_at || s.created_at);
+    if (label !== day) {
+      day = label;
+      parts.push(Object.assign(document.createElement("p"), { className: "m-day", textContent: label }));
+    }
+    const st = caseState(s);
+    const a = document.createElement("a");
+    a.className = "m-case";
+    a.href = `#/sessions/${s.id}`;
+    a.dataset.tone = st.tone;
+    if (s.id === state.current) a.setAttribute("aria-current", "page");
+    a.innerHTML = `<span class="m-dot" aria-hidden="true"></span><span class="m-case-body">
+        <span class="m-case-top"><span class="m-case-card"></span><span class="m-case-state"></span></span>
+        <span class="m-case-name"></span><span class="m-case-sub"></span></span>
+      <span class="m-chev" aria-hidden="true">${ICONS.chevron}</span>`;
+    const top = s.card || (s.slack ? "slack" : `#${s.id}`);
+    $(".m-case-card", a).textContent = top;
+    $(".m-case-state", a).textContent = st.label;
+    $(".m-case-name", a).textContent = s.name !== top ? s.name : "";
+    const err = s.errors ? ` · ${s.errors} err` : "";
+    $(".m-case-sub", a).textContent = `${s.events} ${s.events === 1 ? "evento" : "eventos"} · ${relTime(s.last_event_at || s.created_at)}${err}`;
+    parts.push(a);
+  }
+  if (!shown.length) parts.push(Object.assign(document.createElement("p"), { className: "empty m-empty",
+    textContent: state.sessions.length ? "Ningún caso coincide." : "Todavía no hay casos. Pídele a Claude que investigue uno." }));
+  // Lo que encuentra la búsqueda dentro de las sesiones (notas, consultas, resultados).
+  if (mobileCases.hits.length) {
+    parts.push(Object.assign(document.createElement("p"), { className: "m-day", textContent: "en las sesiones" }));
+    for (const h of mobileCases.hits) {
+      const a = document.createElement("a");
+      a.className = "m-hit";
+      a.href = `#/sessions/${h.session_id}/${h.query_id || "e" + h.event_id}`;
+      a.innerHTML = `<span class="m-hit-name"></span><span class="m-hit-snippet"></span>`;
+      $(".m-hit-name", a).textContent = `${h.session} · ${KIND[h.type] || h.type}`;
+      highlight($(".m-hit-snippet", a), h.snippet, mobileCases.text);
+      parts.push(a);
+    }
+  }
+  list.replaceChildren(...parts);
+}
+
+let mobileSearchTimer;
+$("#m-search").addEventListener("input", (e) => {
+  mobileCases.text = e.target.value.trim();
+  renderMobileCases();
+  clearTimeout(mobileSearchTimer);
+  mobileSearchTimer = setTimeout(async () => {
+    const q = mobileCases.text;
+    mobileCases.hits = q.length >= 2 ? await fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.json(), () => []) : [];
+    if (q === mobileCases.text) renderMobileCases();
+  }, 250);
+});
+
 (async function main() {
   fillIcons();
   // Se fija el cursor antes de cargar, así no se pierde nada entre la carga y la conexión SSE.
@@ -2652,7 +2812,7 @@ const palette = (() => {
   void recheckHealth();
   await loadSessions();
   const id = sessionFromHash() ?? state.sessions[0]?.id ?? null;
-  if (id != null && currentView() === "sessions" && sessionFromHash() == null) {
+  if (id != null && currentView() === "sessions" && sessionFromHash() == null && !isMobile()) {
     history.replaceState(null, "", `#/sessions/${id}`);
   }
   showView(currentView());
