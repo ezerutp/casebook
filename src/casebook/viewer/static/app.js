@@ -1856,7 +1856,10 @@ function syncRow(row) {
     st = "note";
     svc = "note";
     meta = cls.contains("slack-analysis") ? "conclusión del análisis" : "nota de Claude";
-    text = $(".note-text", el)?.textContent || $(".slack-summary", el)?.textContent || $(".purpose", el).textContent;
+    // Las consultas citadas son pills (servicio, entorno, tool, hash): en la fila basta con «#hash».
+    const note = $(".note-text", el)?.cloneNode(true);
+    note?.querySelectorAll(".query-ref").forEach((ref) => ref.replaceWith(`#${$(".ref-id", ref).textContent}`));
+    text = note?.textContent || $(".slack-summary", el)?.textContent || $(".purpose", el).textContent;
     row.classList.add("is-note");
   } else {
     st = el.dataset.error === "1" ? "failed" : "slack";
