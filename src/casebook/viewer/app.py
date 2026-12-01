@@ -742,6 +742,10 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
             nonlocal cursor
             idle = 0.0
             yield "retry: 2000\n\n"
+            # Prueba de que los eventos llegan: un túnel que guarda el stream (el quick tunnel de cloudflared)
+            # entrega los headers, el navegador da el SSE por abierto y nunca llega nada. Sin este «hello», el visor
+            # pasa a pedir /api/events.
+            yield "event: hello\ndata: {}\n\n"
             from_remote = request.scope.get("casebook_remote", False)
             while not app.state.stopping and not await request.is_disconnected():
                 if from_remote and not remote.active:

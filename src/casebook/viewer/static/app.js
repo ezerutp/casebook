@@ -2328,8 +2328,9 @@ $("#recheck").addEventListener("click", recheckHealth);
 
 // --- en vivo ---------------------------------------------------------------------------------------------
 
-// En vivo por SSE. Si el SSE no llega a conectar (un túnel que no deja pasar Server-Sent Events, por ejemplo el
-// del visor remoto), se piden los eventos nuevos cada poco a /api/events: lo mismo, más lento.
+// En vivo por SSE. Si los eventos no llegan (un túnel que no deja pasar Server-Sent Events, como el quick tunnel del
+// visor remoto: entrega los headers y se guarda el resto), se piden cada poco a /api/events: lo mismo, más lento.
+// Lo que cuenta es el «hello» que el servidor manda al abrir, no onopen: onopen llega igual con el stream retenido.
 const SSE_GRACE_MS = 8000;
 const POLL_MS = 1500;
 let streamCursor = 0;
@@ -2343,11 +2344,12 @@ function connect(after) {
     src.close();
     poll();
   }, SSE_GRACE_MS);
-  src.onopen = () => {
+  src.addEventListener("hello", () => {
     opened = true;
     clearTimeout(fallback);
     $("#conn").classList.add("live");
-  };
+  });
+  src.onopen = () => opened && $("#conn").classList.add("live");
   src.onerror = () => $("#conn").classList.remove("live");
   src.onmessage = (msg) => handleStreamEvent(JSON.parse(msg.data));
 }
@@ -2547,7 +2549,7 @@ const remoteView = (() => {
     bar.hidden = !st || (!st.active && !st.error);
     if (!st) return;
     bar.dataset.state = st.active ? "on" : "off";
-    $(".sb-remote-text", bar).textContent = st.active ? "remoto: activo" : "remoto: apagado";
+    $(".sb-remote-state", bar).textContent = st.active ? ": activo" : ": apagado";
     bar.dataset.tip = st.active ? `Visor remoto encendido (${st.mode}). Clic: link y apagar.` : st.error || "";
     $("#remote-status").textContent = st.active
       ? `Encendido (${st.mode === "named" ? "túnel con nombre" : "quick tunnel"}) en ${st.url}.`

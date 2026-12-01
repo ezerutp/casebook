@@ -227,3 +227,11 @@ def test_doctor_cloudflared(tmp_path):
     fake = fake_cloudflared(tmp_path, "print('cloudflared version 2026.11.0')")
     (c,) = check(remote_cloudflared=fake)
     assert c.status == doctor.OK and "2026.11.0" in c.detail
+
+
+def test_el_stream_empieza_con_hello(setup):
+    """El visor da el SSE por bueno cuando llega este evento; un túnel que retiene el stream no lo deja pasar."""
+    app, _, _ = setup()
+    app.state.stopping = True  # el stream manda lo inicial y termina
+    body = TestClient(app).get("/api/stream?after=0").text
+    assert body.startswith("retry: 2000\n\nevent: hello\ndata: {}\n\n")

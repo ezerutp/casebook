@@ -90,10 +90,15 @@ def test_viewer_stream_sends_new_events(store):
     try:
         with httpx.stream("GET", f"http://127.0.0.1:{port}/api/stream?after=1", timeout=5) as resp:
             rec.note("en vivo")  # escrito después de conectar: tiene que llegar por SSE
+            named = False  # «event: hello» y otros eventos con nombre no son eventos de la sesión
             for line in resp.iter_lines():
-                if line.startswith("data: "):
+                if line.startswith("event: "):
+                    named = True
+                elif line.startswith("data: ") and not named:
                     event = json.loads(line[6:])
                     break
+                elif not line:
+                    named = False
     finally:
         server.should_exit = True
         thread.join(timeout=5)
