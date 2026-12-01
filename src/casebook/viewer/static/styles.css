@@ -2070,3 +2070,17 @@ html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
 }
 
 @media (max-width: 760px) { .col-resize { display: none; } }
+
+/* --- visor remoto (barra de estado y popover) --------------------------------------------------------------- */
+.sb-remote { --st: var(--muted); }
+.sb-remote[data-state="on"] { --st: var(--accent-fill); color: var(--accent); }
+.sb-remote[data-state="on"] .sb-dot { animation: tab-pulse 2.4s ease-out infinite; box-shadow: 0 0 0 0 var(--st); }
+.remote-panel { display: grid; gap: 10px; }
+.remote-panel .conn-head { margin: 0; }
+.remote-status { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+.remote-link code { display: block; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+  font-size: 11.5px; overflow-wrap: anywhere; user-select: all; }
+.remote-warn { margin: 0; font-size: 12px; color: var(--accent); line-height: 1.4; }
+.remote-actions { display: flex; gap: 8px; }
+.remote-actions button { flex: 1; justify-content: center; }
+@media (max-width: 760px) { .sb-remote { order: -1; } }

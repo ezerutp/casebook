@@ -346,6 +346,40 @@ def prereq_steps(cfg: Config) -> list[tuple[str, Callable[[], list[Check]]]]:
         except Exception as exc:  # cualquier problema del backend de keyring
             return [Check(name, FAIL, f"keyring: {exc}", "Credenciales", "keyring")]
 
+    def cloudflared() -> list[Check]:
+        """El visor remoto es opcional: sin cloudflared solo se avisa si el túnel con nombre está configurado."""
+        import subprocess
+
+        exe = shutil.which(cfg.remote_cloudflared)
+        named = cfg.remote_mode == "named" and bool(cfg.remote_tunnel)
+        if not exe:
+            if named:
+                return [Check(name, FAIL, f"no encuentro cloudflared ({cfg.remote_cloudflared}) y el visor remoto "
+                              f"usa el túnel `{cfg.remote_tunnel}`: instálalo o corrige remote.cloudflared",
+                              "Sistema", "cloudflared")]
+            return [Check(name, OK, "cloudflared no instalado (solo hace falta para el visor remoto)", "Sistema",
+                          "cloudflared")]
+        try:
+            out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=10)
+            version = (out.stdout or out.stderr).strip().splitlines()[0] if (out.stdout or out.stderr) else exe
+        except (OSError, subprocess.TimeoutExpired):
+            version = exe
+        checks = [Check(name, OK, f"visor remoto: {version}", "Sistema", "cloudflared")]
+        if named:
+            try:
+                info = subprocess.run([exe, "tunnel", "info", cfg.remote_tunnel], capture_output=True, text=True,
+                                      timeout=20)
+                ok = info.returncode == 0
+                why = (info.stderr or info.stdout).strip().splitlines()[-1:] if not ok else []
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                ok, why = False, [str(exc)]
+            checks.append(Check(name, OK if ok else FAIL,
+                                f"túnel `{cfg.remote_tunnel}` con credenciales" if ok else
+                                f"el túnel `{cfg.remote_tunnel}` no está listo ({' '.join(why) or 'sin detalle'}): "
+                                "`cloudflared tunnel login` y `cloudflared tunnel create`", "Sistema",
+                                "cloudflared-tunnel"))
+        return checks
+
     return [
         ("fuentes configuradas", sources),
         ("hosts en ~/.ssh/config", ssh_hosts),
@@ -354,4 +388,5 @@ def prereq_steps(cfg: Config) -> list[tuple[str, Callable[[], list[Check]]]]:
         ("alias de la shell", aliases),
         ("extensión de Chrome", lambda: [check_extension()]),
         ("keyring", keyring_backend),
+        ("cloudflared (visor remoto)", cloudflared),
     ]

@@ -1,0 +1,322 @@
+"""Visor remoto: el mismo visor, por un túnel de cloudflared, detrás de un token.
+
+Hay dos puertas al mismo proceso y a la misma app: la local de siempre (viewer.port, sin token) y una remota
+(remote.port, en 127.0.0.1) a la que solo llega cloudflared. La remota pide el token del link: `/r/<token>` deja una
+cookie de sesión y redirige al visor; sin cookie válida responde 401. Estar en otro puerto permite saber con certeza
+qué viene de internet sin fiarse de headers, y deja la puerta local como estaba.
+
+El túnel lo enciende y lo apaga el agente (o `casebook remote`), por los endpoints /api/remote del proceso que sirve
+el visor. No vence solo. Al apagarlo, el token y las cookies dejan de valer; al encenderlo de nuevo hay token nuevo.
+Si se cierra el proceso que sirve el visor, cloudflared muere con él.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import re
+import secrets
+import shutil
+import signal
+import socket
+import sys
+import time
+from collections import deque
+from http.cookies import SimpleCookie
+from typing import Any
+from urllib.parse import parse_qs
+
+import uvicorn
+
+from . import config
+
+COOKIE = "casebook_remote"
+QUICK_URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+# cloudflared avisa así cuando el túnel con nombre ya tiene una conexión con Cloudflare.
+NAMED_READY = re.compile(r"Registered tunnel connection|Connection [0-9a-f-]+ registered", re.I)
+START_TIMEOUT_S = 40.0
+SERVER_START_TIMEOUT_S = 5.0
+STOP_TIMEOUT_S = 5.0
+LOG_LINES = 30
+
+log = logging.getLogger("casebook.remote")
+
+
+class RemoteError(RuntimeError):
+    """No se pudo encender el remoto; el mensaje dice qué hacer."""
+
+
+class RemoteGate:
+    """Capa ASGI de la puerta remota: canjea el token por la cookie y deja pasar solo a quien la trae."""
+
+    def __init__(self, app: Any, remote: Remote):
+        self.app = app
+        self.remote = remote
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+        path = scope.get("path", "")
+        if path.startswith("/r/"):
+            if scope["type"] == "http" and self.remote.check_token(path[3:]):
+                return await self._enter(scope, send)
+            return await _deny(scope, send)
+        if self.remote.check_cookie(_cookie(scope)):
+            # Marca para el visor: el SSE de una pestaña remota termina cuando se apaga el remoto.
+            scope = {**scope, "casebook_remote": True}
+            return await self.app(scope, receive, send)
+        return await _deny(scope, send)
+
+    async def _enter(self, scope: dict, send: Any) -> None:
+        """Token bueno: cookie nueva y al visor (a la sesión del link, si trae ?s=). El token no queda en la barra."""
+        session = parse_qs(scope.get("query_string", b"").decode()).get("s", [""])[0]
+        target = f"/#/sessions/{session}" if session.isdigit() else "/"
+        cookie = f"{COOKIE}={self.remote.new_cookie()}; Path=/; HttpOnly; Secure; SameSite=Lax"
+        await send({"type": "http.response.start", "status": 303, "headers": [
+            (b"location", target.encode()),
+            (b"set-cookie", cookie.encode()),
+            (b"cache-control", b"no-store"),
+            # El link con el token no sale en el Referer de lo que se cargue después.
+            (b"referrer-policy", b"no-referrer"),
+            (b"content-length", b"0"),
+        ]})
+        await send({"type": "http.response.body", "body": b""})
+
+
+def _cookie(scope: dict) -> str | None:
+    for name, value in scope.get("headers", []):
+        if name == b"cookie":
+            jar = SimpleCookie()
+            with contextlib.suppress(Exception):
+                jar.load(value.decode("latin-1"))
+            if COOKIE in jar:
+                return jar[COOKIE].value
+    return None
+
+
+DENIED = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+          "<title>casebook</title><body style='font:15px system-ui;padding:32px;background:#0a0a0b;color:#ededed'>"
+          "<p><b>Link inválido o apagado.</b></p><p style='color:#8e8e93'>Pídele al agente que encienda el remoto y "
+          "abre el link nuevo.</p>").encode()
+
+
+async def _deny(scope: dict, send: Any) -> None:
+    if scope["type"] == "websocket":
+        await send({"type": "websocket.close", "code": 4401})
+        return
+    await send({"type": "http.response.start", "status": 401, "headers": [
+        (b"content-type", b"text/html; charset=utf-8"),
+        (b"cache-control", b"no-store"),
+        (b"x-robots-tag", b"noindex"),
+        (b"content-length", str(len(DENIED)).encode()),
+    ]})
+    await send({"type": "http.response.body", "body": DENIED})
+
+
+class _RemoteServer(uvicorn.Server):
+    """uvicorn de la puerta remota. Corre dentro del proceso del visor, que ya maneja Ctrl-C y las señales."""
+
+    @contextlib.contextmanager
+    def capture_signals(self):
+        yield
+
+
+def _port_free(port: int) -> bool:
+    """Si alguien escucha en el puerto. Con SO_REUSEADDR, como uvicorn: las conexiones en TIME-WAIT de la puerta
+    anterior (las deja un minuto el kernel al apagar) no cuentan como ocupado."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+def _die_with_parent() -> None:
+    """En Linux, cloudflared recibe SIGTERM si muere el proceso que sirve el visor (aunque sea con kill -9)."""
+    if sys.platform.startswith("linux"):
+        with contextlib.suppress(Exception):
+            import ctypes
+
+            ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+
+
+class Remote:
+    """El estado del remoto en el proceso que sirve el visor. Una sola instancia por app (app.state.remote)."""
+
+    def __init__(self, app: Any, cfg: config.Config):
+        self.app = app
+        self.cfg = cfg
+        self.url: str | None = None
+        self.mode: str | None = None
+        self.since: float | None = None
+        self.error: str | None = None
+        self._token: str | None = None
+        self._cookies: set[str] = set()
+        self._server: _RemoteServer | None = None
+        self._serve_task: asyncio.Task | None = None
+        self._proc: asyncio.subprocess.Process | None = None
+        self._drain_task: asyncio.Task | None = None
+        self._watch_task: asyncio.Task | None = None
+        self._log: deque[str] = deque(maxlen=LOG_LINES)
+        self._lock = asyncio.Lock()
+
+    # --- token y cookies -------------------------------------------------------------------------------------
+
+    @property
+    def active(self) -> bool:
+        return self.url is not None and self._token is not None
+
+    def check_token(self, token: str) -> bool:
+        return self._token is not None and secrets.compare_digest(token.encode(), self._token.encode())
+
+    def new_cookie(self) -> str:
+        cookie = secrets.token_urlsafe(32)
+        self._cookies.add(cookie)
+        return cookie
+
+    def check_cookie(self, cookie: str | None) -> bool:
+        return bool(cookie) and self._token is not None and any(
+            secrets.compare_digest(cookie.encode(), known.encode()) for known in self._cookies)
+
+    def link(self, session_id: int | None = None) -> str | None:
+        if not self.active:
+            return None
+        return f"{self.url}/r/{self._token}" + (f"?s={session_id}" if session_id else "")
+
+    def status(self, session_id: int | None = None) -> dict[str, Any]:
+        return {"active": self.active, "url": self.url, "mode": self.mode, "since": self.since,
+                "link": self.link(session_id), "error": self.error}
+
+    # --- encender y apagar -----------------------------------------------------------------------------------
+
+    async def start(self, session_id: int | None = None) -> dict[str, Any]:
+        """Enciende el remoto, o devuelve el link vigente si ya está encendido."""
+        async with self._lock:
+            if self.active:
+                return self.status(session_id)
+            config.refresh(self.cfg)
+            mode, port = self.cfg.remote_mode, self.cfg.remote_port
+            if mode == "named" and not (self.cfg.remote_tunnel and self.cfg.remote_hostname):
+                raise RemoteError("el modo named necesita remote.tunnel y remote.hostname (Ajustes → Acceso remoto)")
+            exe = shutil.which(self.cfg.remote_cloudflared)
+            if not exe:
+                raise RemoteError(f"no encuentro cloudflared ({self.cfg.remote_cloudflared}). Instálalo "
+                                  "(https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/"
+                                  "downloads/) o pon su ruta en Ajustes → Acceso remoto")
+            if not _port_free(port):
+                raise RemoteError(f"el puerto {port} de la puerta remota está ocupado: cambia remote.port")
+            self.error = None
+            self._token = secrets.token_urlsafe(32)
+            self._cookies = set()
+            self._log.clear()
+            try:
+                await self._serve(port)
+                self.url = await self._tunnel(exe, mode, port)
+            except BaseException:
+                await self._teardown()
+                raise
+            self.mode, self.since = mode, time.time()
+            self._watch_task = asyncio.create_task(self._watch(self._proc))
+            log.warning("visor remoto encendido en %s", self.url)
+            return self.status(session_id)
+
+    async def stop(self, reason: str | None = None) -> dict[str, Any]:
+        async with self._lock:
+            await self._teardown()
+            self.error = reason
+            return self.status()
+
+    async def _serve(self, port: int) -> None:
+        self._server = _RemoteServer(uvicorn.Config(
+            RemoteGate(self.app, self), host="127.0.0.1", port=port,
+            # cloudflared entrega por https: con esto el esquema es https y el chequeo de Origin sigue andando.
+            proxy_headers=True, forwarded_allow_ips="127.0.0.1",
+            lifespan="off", access_log=False, log_config=None, log_level="warning", timeout_graceful_shutdown=1,
+        ))
+        self._serve_task = asyncio.create_task(self._server.serve())
+        deadline = time.monotonic() + SERVER_START_TIMEOUT_S
+        while not self._server.started:
+            if self._serve_task.done() or time.monotonic() > deadline:
+                raise RemoteError(f"no pude abrir la puerta remota en 127.0.0.1:{port}")
+            await asyncio.sleep(0.05)
+
+    async def _tunnel(self, exe: str, mode: str, port: int) -> str:
+        target = f"http://127.0.0.1:{port}"
+        if mode == "quick":
+            args = [exe, "tunnel", "--no-autoupdate", "--url", target]
+        else:
+            args = [exe, "tunnel", "--no-autoupdate", "run", "--url", target, self.cfg.remote_tunnel]
+        self._proc = await asyncio.create_subprocess_exec(
+            *args, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE, preexec_fn=_die_with_parent,
+        )
+        ready: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        self._drain_task = asyncio.create_task(self._drain(self._proc, mode, ready))
+        try:
+            return await asyncio.wait_for(asyncio.shield(ready), START_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            raise RemoteError(f"cloudflared no dio la URL del túnel en {START_TIMEOUT_S:.0f} s. {self._tail()}") from None
+
+    async def _drain(self, proc: asyncio.subprocess.Process, mode: str, ready: asyncio.Future) -> None:
+        """Lee la salida de cloudflared: la URL (o el aviso de conexión) y lo último, para explicar un fallo.
+        Sigue leyendo después para que el pipe no se llene."""
+        assert proc.stderr is not None
+        async for raw in proc.stderr:
+            line = raw.decode(errors="replace").rstrip()
+            self._log.append(line)
+            if ready.done():
+                continue
+            if mode == "quick" and (m := QUICK_URL.search(line)):
+                ready.set_result(m.group(0))
+            elif mode == "named" and NAMED_READY.search(line):
+                ready.set_result(f"https://{self.cfg.remote_hostname}")
+        if not ready.done():
+            await proc.wait()
+            ready.set_exception(RemoteError(f"cloudflared terminó (código {proc.returncode}) sin abrir el túnel. "
+                                            f"{self._tail()}"))
+
+    async def _watch(self, proc: asyncio.subprocess.Process | None) -> None:
+        """Si cloudflared se cae solo, el remoto se apaga y el estado dice por qué."""
+        if proc is None:
+            return
+        code = await proc.wait()
+        if self._proc is proc and self.active:
+            async with self._lock:
+                if self._proc is proc:
+                    # El motivo antes de apagar: quien vea el remoto apagado ya lo encuentra.
+                    self.error = f"cloudflared se cerró solo (código {code}). {self._tail()}".strip()
+                    await self._teardown(kill=False)
+                    log.warning("visor remoto apagado: %s", self.error)
+
+    def _tail(self) -> str:
+        lines = [ln for ln in self._log if ln.strip()][-3:]
+        return ("Lo último que dijo: " + " | ".join(lines)) if lines else ""
+
+    async def _teardown(self, kill: bool = True) -> None:
+        # Primero el token y las cookies: desde ya, la puerta remota responde 401 y sus SSE terminan.
+        self._token = None
+        self._cookies = set()
+        self.url = self.mode = self.since = None
+        proc, self._proc = self._proc, None
+        if kill and proc is not None and proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.terminate()
+            try:
+                await asyncio.wait_for(proc.wait(), STOP_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+                await proc.wait()
+        for task in (self._drain_task, self._watch_task):
+            if task is not None and task is not asyncio.current_task() and not task.done():
+                task.cancel()
+        self._drain_task = self._watch_task = None
+        server, task, self._server, self._serve_task = self._server, self._serve_task, None, None
+        if server is not None:
+            server.should_exit = True
+        if task is not None:
+            with contextlib.suppress(asyncio.TimeoutError, asyncio.CancelledError, Exception):
+                await asyncio.wait_for(task, STOP_TIMEOUT_S)

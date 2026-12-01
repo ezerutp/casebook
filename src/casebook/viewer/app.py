@@ -19,6 +19,7 @@ from typing import Any
 
 from .. import __version__, config, export, skills
 from ..config import Config
+from ..remote import Remote, RemoteError
 from ..store import Store
 from ..knowledge import KnowledgeError, Conflict
 
@@ -58,6 +59,10 @@ class ManualQuery(BaseModel):
 
 class Pin(BaseModel):
     pinned: bool
+
+
+class RemoteStart(BaseModel):
+    session_id: int | None = None  # el link abre esa sesión
 
 
 class Discover(BaseModel):
@@ -126,6 +131,7 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
     app.state.stopping = False  # lo prende ViewerServer al apagar, para que los SSE terminen solos
     app.state.store, app.state.cfg = store, cfg  # para el vigilante de Slack que arranca ViewerServer
     app.state.watcher = None  # el SlackWatcher, mientras un ViewerServer sirve esta app
+    app.state.remote = remote = Remote(app, cfg)  # el túnel de cloudflared, si el agente lo encendió
 
     @app.middleware("http")
     async def no_stale_assets(request: Request, call_next):
@@ -696,6 +702,29 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
             store.add_event(session_id, "query.cancel_requested", {}, query_id)
         return {"ok": True}
 
+    # --- visor remoto: lo encienden el agente (tools remote_*) o `casebook remote`, por este proceso ---------------
+
+    @app.get("/api/remote")
+    def remote_status(session_id: int | None = None) -> dict:
+        return remote.status(session_id)
+
+    @app.post("/api/remote/start", dependencies=[Depends(require_viewer)])
+    async def remote_start(body: RemoteStart = Body(default_factory=RemoteStart)) -> dict:
+        try:
+            return await remote.start(body.session_id)
+        except RemoteError as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @app.post("/api/remote/stop", dependencies=[Depends(require_viewer)])
+    async def remote_stop() -> dict:
+        return await remote.stop()
+
+    # Lo mismo que /api/stream, por pedidos: el visor lo usa si el SSE no conecta (por ejemplo, por un túnel que no
+    # deja pasar Server-Sent Events).
+    @app.get("/api/events")
+    def events_after(after: int = 0, limit: int = 200) -> list[dict]:
+        return store.events(after=after, limit=max(1, min(limit, 500)))
+
     @app.get("/api/stream")
     async def stream(request: Request, after: int | None = None) -> StreamingResponse:
         last_id = request.headers.get("last-event-id")
@@ -713,7 +742,10 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
             nonlocal cursor
             idle = 0.0
             yield "retry: 2000\n\n"
+            from_remote = request.scope.get("casebook_remote", False)
             while not app.state.stopping and not await request.is_disconnected():
+                if from_remote and not remote.active:
+                    break  # se apagó el remoto: la pestaña remota se queda sin acceso
                 batch = store.events(after=cursor, limit=200)
                 for event in batch:
                     cursor = event["id"]
@@ -767,6 +799,9 @@ class ViewerServer(uvicorn.Server):
 
     async def shutdown(self, sockets=None) -> None:
         self.config.app.state.stopping = True
+        remote = getattr(self.config.app.state, "remote", None)
+        if remote is not None and remote.active:
+            await remote.stop()  # el túnel no sobrevive al proceso que sirve el visor
         if self.watcher is not None:
             self.watcher.disable_watch()  # con el programa apagado no hay vigilancia: se enciende de nuevo a mano
             self.watcher.stop()
