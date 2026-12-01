@@ -102,7 +102,7 @@ En modo desarrollo no hacen falta: basta `git pull`.
 | `casebook --version` / `casebook -v` | Muestra la versión instalada de casebook |
 | `casebook setup [--gui \| --consola] [--preview]` | Abre el asistente de configuración |
 | `casebook update` / `casebook update-dev` | Actualiza la instalación local (ver [Actualizar](#actualizar)) |
-| `casebook doctor [--requisitos] [--detalle]` | Revisa requisitos y conexiones en vivo, y repara túneles. `--requisitos`: solo la máquina, sin probar sesiones; `--detalle`: lista también los requisitos que están bien |
+| `casebook doctor [--requisitos] [--detalle]` | Revisa requisitos y conexiones en vivo, y repara túneles. `--requisitos`: solo la máquina, sin probar sesiones; `--detalle`: el texto completo de cada chequeo, también los requisitos que están bien |
 | `casebook viewer [--no-browser]` (o `start`) | Abre el visor de sesiones, viejas o en vivo, sin necesidad del agente |
 | `casebook stop [all]` | Detiene el visor abierto con `viewer`. `all`: todos los visores y servidores MCP de tu usuario |
 | `casebook login <sistema> [--browser-timeout S] [--ventana-separada]` | Inicia sesión en un sistema (`os`, `cw`, `db`, `db-qa`…; ver `source list`) |

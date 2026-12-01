@@ -566,10 +566,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     cfg = config.load()
     only_prereqs = getattr(args, "requisitos", False)
     print("Requisitos", flush=True)
-    checks = live.run_prereqs(doctor.prereq_steps(cfg), verbose=getattr(args, "detalle", False))
+    verbose = getattr(args, "detalle", False)
+    checks = live.run_prereqs(doctor.prereq_steps(cfg), verbose=verbose)
     if not only_prereqs:
         print("\nConexiones", flush=True)
-        checks += live.run_connections(cfg)
+        checks += live.run_connections(cfg, verbose=verbose)
+    if not verbose and any(c.status != doctor.OK for c in checks):
+        print("\n  El detalle de cada problema: casebook doctor --detalle")
     return 1 if any(c.status == doctor.FAIL for c in checks) else 0
 
 
@@ -800,7 +803,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("doctor", help="revisa requisitos (ssh, hosts, credenciales, alias) y conexiones; repara túneles")
     p.add_argument("--requisitos", action="store_true", help="solo los requisitos de la máquina, sin probar sesiones")
-    p.add_argument("--detalle", action="store_true", help="lista también los requisitos que están bien")
+    p.add_argument("--detalle", action="store_true", help="el texto completo de cada chequeo y también los requisitos que están bien")
     p.set_defaults(func=cmd_doctor)
 
     p = sub.add_parser("export", help="exporta una sesión a Markdown")

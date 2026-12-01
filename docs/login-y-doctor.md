@@ -93,6 +93,10 @@ a la vista solo los avisos y problemas, y al final un contador: `✓ 11 bien · 
 propia línea, que cambia en su sitio (`túnel caído; levantándolo…` → `revisando la sesión…`) hasta quedar en ✓ o
 ✗. Un túnel que se levantó y una sesión vigente salen en una sola línea, no en dos.
 
+Cada línea es corta: qué falla y qué correr (`sesión vencida → casebook login os`, `sin acceso a
+jumpbox:22 (VPN o IP no permitida)`). `casebook doctor --detalle` muestra el texto completo de cada chequeo, con
+la línea de ssh y la explicación.
+
 **Túneles:** no hace falta dejar el túnel corriendo. Si el túnel de OpenSearch está caído, el paquete lo levanta
 con el host de `~/.ssh/config` de la fuente (por defecto `os_tunnel_<entorno>`). Si está colgado (el puerto acepta conexiones pero nada
 responde), termina ese ssh y lo levanta de nuevo. Esto pasa en `doctor`, al abrir una sesión y antes de una

@@ -22,22 +22,30 @@ TUNNEL_OPTIONS = [
     "-o", "ServerAliveCountMax=3",
 ]
 
-# Fragmento del error de ssh (en minúsculas) -> qué significa para el usuario.
+# Fragmento del error de ssh (en minúsculas) -> qué significa para el usuario, y la versión corta (la de una línea
+# en `casebook doctor`).
 _HINTS = [
     (("connection timed out", "operation timed out", "no route to host", "network is unreachable"),
-     "tu máquina no llega al servidor SSH: lo más común es que falte la VPN o que tu IP no esté permitida"),
+     "tu máquina no llega al servidor SSH: lo más común es que falte la VPN o que tu IP no esté permitida",
+     "sin acceso{to} (VPN o IP no permitida)"),
     (("connection refused",),
-     "el servidor SSH rechazó la conexión: revisa HostName y Port del host en ~/.ssh/config"),
+     "el servidor SSH rechazó la conexión: revisa HostName y Port del host en ~/.ssh/config",
+     "el servidor SSH{to} rechazó la conexión"),
     (("could not resolve hostname", "name or service not known", "temporary failure in name resolution"),
-     "no se resuelve el nombre del servidor SSH: revisa HostName en ~/.ssh/config o tu DNS/VPN"),
+     "no se resuelve el nombre del servidor SSH: revisa HostName en ~/.ssh/config o tu DNS/VPN",
+     "no se resuelve el servidor SSH (DNS o VPN)"),
     (("permission denied",),
-     "el servidor SSH no aceptó tu clave: cárgala con `ssh-add` o revisa que sea la registrada (IdentityFile)"),
+     "el servidor SSH no aceptó tu clave: cárgala con `ssh-add` o revisa que sea la registrada (IdentityFile)",
+     "ssh no aceptó tu clave → ssh-add"),
     (("host key verification failed", "remote host identification has changed"),
-     "falta aceptar (o cambió) la huella del servidor SSH: conéctate una vez a mano con `ssh <host>`"),
+     "falta aceptar (o cambió) la huella del servidor SSH: conéctate una vez a mano con `ssh <host>`",
+     "falta aceptar la huella del servidor SSH"),
     (("could not request local forwarding", "address already in use", "cannot listen to port"),
-     "el puerto local del túnel ya está ocupado por otro proceso"),
+     "el puerto local del túnel ya está ocupado por otro proceso",
+     "el puerto local del túnel está ocupado"),
     (("bad configuration option", "no such file or directory", "can't open user config"),
-     "hay un error en ~/.ssh/config"),
+     "hay un error en ~/.ssh/config",
+     "error en ~/.ssh/config"),
 ]
 
 _NOISE = ("warning: permanently added", "pseudo-terminal", "authenticated to", "debug")
@@ -62,10 +70,24 @@ def explain(line: str | None, host: str) -> str:
         return (f"`ssh {host}` no terminó de conectar y no dejó error: lo más común es que tu máquina no llegue al "
                 "servidor SSH (VPN o IP no permitida)")
     low = line.lower()
-    for needles, hint in _HINTS:
+    for needles, hint, _ in _HINTS:
         if any(n in low for n in needles):
             return f"{line} → {hint.replace('<host>', host)}"
     return line
+
+
+def brief(text: str) -> str | None:
+    """La causa en pocas palabras si el texto trae un error de ssh conocido («sin acceso a host:22 (VPN…)»)."""
+    import re
+
+    low = text.lower()
+    for needles, _, short in _HINTS:
+        if any(n in low for n in needles):
+            m = re.search(r"connect to host (\S+) port (\d+)", text)
+            return short.format(to=f" a {m.group(1)}:{m.group(2)}" if m else "")
+    if "no terminó de conectar" in low:
+        return "ssh no terminó de conectar (VPN o IP no permitida)"
+    return None
 
 
 def ssh_config(host: str) -> dict[str, list[str]]:

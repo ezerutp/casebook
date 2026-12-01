@@ -127,6 +127,49 @@ def _fit(text: str, width: int, color: bool) -> str:
     return "".join(out) + "…\x1b[0m"
 
 
+# --- textos cortos -------------------------------------------------------------------------------------------
+# Los chequeos traen el texto completo (el visor y el agente lo usan). En la terminal va una línea por resultado:
+# qué falla y qué correr. `--detalle` muestra el texto completo.
+
+def brief(detail: str) -> str:
+    """Un detalle de `doctor` en pocas palabras; "" si no aporta nada en la línea (un túnel que ya estaba arriba)."""
+    import re
+
+    from .backends import ssh_diag
+
+    low = detail.lower()
+    login = re.search(r"`(casebook login [\w-]+)`", detail)
+    then = f" → {login.group(1)}" if login else ""
+    if low.startswith("túnel arriba"):
+        return ""
+    if "se levantó de nuevo" in low:
+        return "túnel reiniciado" if "colgado" in low else "túnel levantado de nuevo"
+    if "sesión vencida" in low:
+        return f"sesión vencida{then}"
+    if "sin cookie guardada" in low:
+        return f"sin sesión{then}"
+    if "no respondió a tiempo por el túnel" in low:
+        return "OpenSearch no respondió por el túnel; prueba de nuevo"
+    if m := re.match(r"servidor SSH (\S+?):? no respondió", detail):
+        return f"servidor SSH {m.group(1)} no responde (VPN o IP no permitida)"
+    if m := re.match(r"conectado al reader \((MySQL [^,)]+)", detail):
+        return f"conectado ({m.group(1)})"
+    if ssh := ssh_diag.brief(detail):
+        return ssh
+    if low.startswith("sesión vigente"):
+        return "sesión vigente"
+    return re.split(r" → |\. (?=[A-ZÁÉÍÓÚ¿])", detail, maxsplit=1)[0]
+
+
+def brief_merge(checks: list[Check], name: str) -> Check:
+    """La línea corta de un sistema: si falla, solo lo que falla; si no, lo que pasó («túnel levantado de nuevo ·
+    sesión vigente»)."""
+    merged = doctor.merge(checks, name)
+    shown = [c for c in checks if c.status == FAIL] if merged.status == FAIL else checks
+    parts = [b for b in (brief(c.detail) for c in shown) if b]
+    return Check(merged.name, merged.status, " · ".join(parts) or merged.detail)
+
+
 def summary(live: Live, checks: list[Check]) -> str:
     counts = {s: sum(c.status == s for c in checks) for s in (OK, WARN, FAIL)}
     parts = [live.paint(COLORS[OK], f"✓ {counts[OK]} bien")]
@@ -152,14 +195,15 @@ def run_prereqs(steps: list[tuple[str, Callable[[], list[Check]]]], verbose: boo
             results += found
             for c in found:
                 if verbose or c.status != OK or not live.tty:
-                    live.print(f"  {live.mark(c.status)} {c.detail}")
+                    live.print(f"  {live.mark(c.status)} {c.detail if verbose else brief(c.detail)}")
         live.set_lines([])
         live.print(summary(live, results))
     return results
 
 
-def run_connections(cfg, out: TextIO | None = None) -> list[Check]:
-    """Todos los sistemas a la vez, una línea por sistema que cambia en su sitio hasta su resultado."""
+def run_connections(cfg, verbose: bool = False, out: TextIO | None = None) -> list[Check]:
+    """Todos los sistemas a la vez, una línea por sistema que cambia en su sitio hasta su resultado. Sin `verbose`
+    cada línea es la versión corta y nunca pasa del ancho de la terminal."""
     from . import systems
 
     pending = list(systems.all_systems(cfg))
@@ -190,7 +234,7 @@ def run_connections(cfg, out: TextIO | None = None) -> list[Check]:
 
             with doctor.reporting(report):
                 found = doctor.check_system(cfg, pending[i])
-            merged = doctor.merge(found, pending[i].check)
+            merged = doctor.merge(found, pending[i].check) if verbose else brief_merge(found, pending[i].check)
             with live.lock:
                 results[i] = merged
                 if live.tty:
@@ -204,9 +248,11 @@ def run_connections(cfg, out: TextIO | None = None) -> list[Check]:
                 if not live.tty:  # sin terminal: en orden, cada una apenas está lista
                     live.print(lines[i](""))
         if live.tty:
-            # Las líneas finales completas (vivas iban recortadas al ancho) y fuera del bloque que se redibuja.
+            # Las líneas finales quedan impresas fuera del bloque que se redibuja: con detalle, completas (vivas iban
+            # recortadas al ancho); sin detalle, siguen en una línea cada una.
+            width = max(20, shutil.get_terminal_size().columns - 1)
             live.set_lines([])
             for render in lines:
-                live.print(render(""))
+                live.print(render("") if verbose else _fit(render(""), width, live.color))
         live.print(summary(live, [r for r in results if r]))
     return [r for r in results if r]
