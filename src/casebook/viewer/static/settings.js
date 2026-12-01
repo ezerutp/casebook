@@ -566,7 +566,7 @@ const settingsView = (() => {
   function appearance(el) {
     const row = document.createElement("div");
     row.className = "field";
-    row.innerHTML = `<div class="field-label"><div class="field-name">Tema</div><p class="field-help">“Sistema” sigue al modo claro u oscuro del sistema operativo.</p></div>
+    row.innerHTML = `<div class="field-label"><div class="field-name">Tema</div><p class="field-help">Por defecto, oscuro. “Sistema” sigue al modo claro u oscuro del sistema operativo.</p></div>
       <div class="field-control"><div class="segmented" role="group" aria-label="Tema"></div></div>`;
     const seg = $(".segmented", row);
     const options = [["system", "Sistema"], ["light", "Claro"], ["dark", "Oscuro"]];
@@ -577,8 +577,7 @@ const settingsView = (() => {
       b.textContent = label;
       b.addEventListener("click", () => {
         try {
-          if (value === "system") localStorage.removeItem(THEME_KEY);
-          else localStorage.setItem(THEME_KEY, value);
+          localStorage.setItem(THEME_KEY, value);
         } catch {
           // sin almacenamiento: el tema vale solo hasta recargar
         }

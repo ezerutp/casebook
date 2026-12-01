@@ -32,7 +32,8 @@
   --list-w: clamp(420px, 36vw, 560px);
 }
 
-/* Oscuro (el tema por defecto de la consola): el del sistema, salvo que se elija otro en Ajustes (data-theme). */
+/* Oscuro: el de la Consola por defecto (data-theme="dark" desde app.js) y el del sistema si en Ajustes se elige
+   «Sistema» (sin data-theme). */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
   color-scheme: dark;

@@ -4,17 +4,26 @@
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
-// Tema elegido en Ajustes (solo este navegador). Sin elección, sigue al sistema.
+// Tema elegido en Ajustes (solo este navegador). Sin elección, oscuro: el de la Consola. «Sistema» sigue al modo
+// claro u oscuro del sistema operativo.
 const THEME_KEY = "casebook-theme";
+const THEME_COLORS = { light: "#f6f6f7", dark: "#0a0a0b" };
 function applyTheme(theme) {
-  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  const forced = theme === "light" || theme === "dark";
+  if (forced) document.documentElement.dataset.theme = theme;
   else delete document.documentElement.dataset.theme;
+  // La barra del sistema en el teléfono: el color del tema elegido, o el de cada modo si sigue al sistema.
+  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+    const mode = /dark/.test(meta.media) ? "dark" : "light";
+    meta.content = THEME_COLORS[forced ? theme : mode];
+  });
 }
 function storedTheme() {
   try {
-    return localStorage.getItem(THEME_KEY) || "system";
+    const theme = localStorage.getItem(THEME_KEY);
+    return ["system", "light", "dark"].includes(theme) ? theme : "dark";
   } catch {
-    return "system";
+    return "dark";
   }
 }
 applyTheme(storedTheme());
