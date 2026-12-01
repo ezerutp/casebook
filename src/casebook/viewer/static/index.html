@@ -3,97 +3,32 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Dev Support Viewer</title>
+  <title>casebook</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-  <aside class="sidebar">
-    <header class="brand">
-      <span class="dot" id="conn" data-tip="Conexión con el servidor"></span>
-      <h1>casebook</h1>
-      <span class="version" id="version"></span>
-    </header>
+  <header class="topbar">
+    <a class="logo" href="#/sessions" aria-label="casebook · sesiones"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 20H2z" fill="currentColor"/></svg></a>
+    <nav class="case-tabs" id="case-tabs" aria-label="Casos abiertos"></nav>
+    <button class="tab-add" id="tab-add" aria-label="Abrir otro caso" data-tip="Abrir otro caso (⌘K)"><span class="btn-icon" data-icon="plus" aria-hidden="true"></span></button>
+    <span class="grow"></span>
+    <button class="cmdk" id="cmdk-open" aria-haspopup="dialog" aria-controls="palette"><span class="btn-icon" data-icon="os" aria-hidden="true"></span><span class="cmdk-text">Ir a caso, consulta o comando…</span><kbd class="cmdk-key">⌘K</kbd></button>
+  </header>
 
-    <nav class="nav" aria-label="Secciones">
-      <a href="#/sessions" class="nav-item" data-view="sessions" aria-current="page">
-        <span class="nav-icon" data-icon="sessions" aria-hidden="true"></span>
-        <span class="nav-label">Sesiones</span>
-        <span class="nav-count" id="session-count"></span>
-      </a>
-      <a href="#/knowledge" class="nav-item" data-view="knowledge">
-        <span class="nav-icon" data-icon="db" aria-hidden="true"></span>
-        <span class="nav-label">Conocimiento</span>
-      </a>
-      <a href="#/skills" class="nav-item" data-view="skills">
-        <span class="nav-icon" data-icon="skills" aria-hidden="true"></span>
-        <span class="nav-label">Skills</span>
-        <span class="nav-badge" id="skills-badge" hidden></span>
-      </a>
-      <a href="#/settings" class="nav-item" data-view="settings">
-        <span class="nav-icon" data-icon="settings" aria-hidden="true"></span>
-        <span class="nav-label">Ajustes</span>
-      </a>
-    </nav>
-
-    <hr class="divider">
-
-    <div class="sessions-side" id="sessions-side">
-    <input type="search" id="search" class="search" placeholder="Buscar en todas las sesiones" aria-label="Buscar en todas las sesiones">
-    <div class="session-filters">
-      <div class="seg" role="group" aria-label="Origen de la sesión">
-        <button class="seg-btn" data-origin="all" aria-pressed="true"><span>Todas</span><span class="count"></span></button>
-        <button class="seg-btn" data-origin="card" aria-pressed="false"><span class="label">Cards</span><span class="count"></span></button>
-        <button class="seg-btn" data-origin="slack" aria-pressed="false"><span class="btn-icon" data-icon="slack" aria-hidden="true"></span><span>Slack</span><span class="count"></span></button>
-      </div>
-      <div class="refine" role="group" aria-label="Refinar">
-        <button class="chip-toggle" data-refine="errors" aria-pressed="false"><span class="btn-icon" data-icon="warn" aria-hidden="true"></span>Con errores</button>
-        <button class="chip-toggle" data-refine="week" aria-pressed="false"><span class="btn-icon" data-icon="clock" aria-hidden="true"></span>Esta semana</button>
-      </div>
-    </div>
-    <nav id="sessions" aria-label="Sesiones"></nav>
-    <div class="pager" id="session-pager" hidden>
-      <button class="ghost" id="pager-prev" aria-label="Página anterior">‹</button>
-      <span id="pager-info" aria-live="polite"></span>
-      <button class="ghost" id="pager-next" aria-label="Página siguiente">›</button>
-    </div>
-    <nav id="search-results" aria-label="Resultados de búsqueda" hidden></nav>
-    <label class="follow" data-tip="Cuando empieza o se retoma una sesión (tuya o de un análisis de Slack), el visor salta a ella.&#10;Desmárcalo para quedarte en la que estás leyendo." data-tip-place="right"><input type="checkbox" id="follow" checked> Seguir la sesión activa</label>
-    </div>
-
-    <section class="conn-panel slack-panel" id="slack-panel" aria-labelledby="slack-title" hidden>
-      <div class="conn-head">
-        <button class="conn-toggle" id="slack-fold" aria-expanded="true" aria-controls="slack-body">
-          <span class="conn-chevron" aria-hidden="true"></span>
-          <span class="conn-title" id="slack-title">Slack</span>
-          <span class="slack-light" id="slack-light" aria-hidden="true"></span>
-        </button>
-        <span class="conn-when" id="slack-when"></span>
-        <button class="switch" role="switch" id="slack-toggle" aria-checked="false" aria-label="Vigilar el canal de soporte"></button>
-      </div>
-      <div class="conn-body" id="slack-body">
-        <p class="slack-status" id="slack-status" aria-live="polite"></p>
-        <div id="slack-alert"></div>
-        <button class="slack-latest" id="slack-latest" data-tip="Busca el último pedido del canal y lo analiza, aunque la vigilancia esté apagada.&#10;Si ya está analizado, te lleva a su sesión."><span class="btn-icon" data-icon="spark" aria-hidden="true"></span><span class="label">Analizar el último mensaje</span></button>
-        <button class="slack-pick" id="slack-pick" data-tip="Elige un día y, de los mensajes de ese día, cuál analizar (o volver a analizar)."><span class="btn-icon" data-icon="clock" aria-hidden="true"></span><span>Elegir un mensaje…</span></button>
-        <div class="slack-status" id="slack-manual" aria-live="polite" hidden></div>
-      </div>
-    </section>
-
-    <section class="conn-panel" aria-labelledby="conn-title">
-      <div class="conn-head">
-        <button class="conn-toggle" id="conn-toggle" aria-expanded="true" aria-controls="conn-body">
-          <span class="conn-chevron" aria-hidden="true"></span>
-          <span class="conn-title" id="conn-title">Conexiones</span>
-          <span class="conn-summary" id="conn-summary"></span>
-        </button>
-        <span class="conn-when" id="conn-when"></span>
-        <button class="icon-btn" id="recheck" data-tip="Revisar las conexiones ahora" aria-label="Revisar las conexiones ahora"></button>
-      </div>
-      <div class="conn-body" id="conn-body">
-        <ul class="conn-list" id="conn-list"><li class="conn-empty">Sin chequeos todavía.</li></ul>
-      </div>
-    </section>
-  </aside>
+  <nav class="rail" aria-label="Secciones">
+    <a href="#/sessions" class="nav-item" data-view="sessions" aria-current="page" data-tip="Sesiones" data-tip-place="right">
+      <span class="nav-icon" data-icon="sessions" aria-hidden="true"></span><span class="sr-only">Sesiones</span><span class="nav-count" id="session-count" hidden></span>
+    </a>
+    <a href="#/knowledge" class="nav-item" data-view="knowledge" data-tip="Conocimiento" data-tip-place="right">
+      <span class="nav-icon" data-icon="db" aria-hidden="true"></span><span class="sr-only">Conocimiento</span>
+    </a>
+    <a href="#/skills" class="nav-item" data-view="skills" data-tip="Skills" data-tip-place="right">
+      <span class="nav-icon" data-icon="skills" aria-hidden="true"></span><span class="sr-only">Skills</span><span class="nav-badge" id="skills-badge" hidden></span>
+    </a>
+    <a href="#/settings" class="nav-item" data-view="settings" data-tip="Ajustes" data-tip-place="right">
+      <span class="nav-icon" data-icon="settings" aria-hidden="true"></span><span class="sr-only">Ajustes</span>
+    </a>
+  </nav>
 
   <main>
     <section id="onboarding-welcome" class="guide-welcome" aria-labelledby="guide-welcome-title" hidden>
@@ -102,45 +37,57 @@
       <button id="onboarding-start" class="primary">Empezar guía</button>
       <button id="onboarding-dismiss" class="ghost">Ahora no</button>
     </section>
-    <div id="sessions-view">
-    <header class="session-head" id="session-head">
-      <p class="empty">Todavía no hay sesiones. Pídele a Claude que investigue un caso, por ejemplo: «Investiga <span class="card-example">CASO-1234</span>». Aquí verás las consultas y los hallazgos.</p>
-    </header>
-    <div class="session-body">
-      <div class="timeline-col">
-        <section class="mine" id="mine" hidden aria-label="Tus consultas y las fijadas">
-          <button class="ghost mine-toggle" aria-expanded="true"><span class="btn-icon chev" data-icon="chevron" aria-hidden="true"></span><span class="mine-title">Tus consultas</span><span class="count"></span></button>
-          <ul class="mine-list"></ul>
-        </section>
-        <p class="filtered-empty" id="filtered-empty" hidden>Ninguna tarjeta coincide con el filtro.</p>
-        <ol class="timeline" id="timeline"></ol>
-      </div>
-      <aside class="summary" id="summary" aria-label="Resumen de la sesión" hidden>
-        <section class="panel thread-panel" id="sum-thread" hidden>
-          <h2><span class="btn-icon" data-icon="slack" aria-hidden="true"></span>Hilo de Slack</h2>
-          <p class="thread-hint">Lee las respuestas nuevas del hilo y, si hay algo, las analiza en esta sesión.</p>
-          <button class="slack-latest thread-check"><span class="btn-icon" data-icon="slack" aria-hidden="true"></span><span class="label">Revisar respuestas del hilo</span></button>
-          <div class="thread-status" aria-live="polite" hidden></div>
-        </section>
-        <section class="panel" id="sum-notes" hidden>
-          <h2>Conclusiones</h2>
-          <ul class="sum-notes"></ul>
-        </section>
-        <section class="panel" id="sum-draft" hidden>
-          <h2>Borrador para <span class="draft-card"></span></h2>
-          <p class="sum-draft-text"></p>
-          <div class="sum-actions">
-            <button class="copy-draft" data-target="jira" data-tip="Copiar con formato para pegar en un comentario de Jira"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Jira</span></button>
-            <button class="copy-draft" data-target="slack" data-tip="Copiar con formato para pegar en Slack"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Slack</span></button>
-            <button class="ghost see-draft">Ver completo</button>
+    <div id="sessions-view" class="console">
+      <section class="list-col" aria-label="Consultas de la sesión">
+        <header class="session-head" id="session-head">
+          <p class="empty">Todavía no hay sesiones. Pídele a Claude que investigue un caso, por ejemplo: «Investiga <span class="card-example">CASO-1234</span>». Aquí verás las consultas y los hallazgos.</p>
+        </header>
+        <div class="list-scroll" id="list-scroll">
+          <div class="th" aria-hidden="true"><span></span><span>svc</span><span>env</span><span>consulta</span><span class="n">filas</span><span class="n">ms</span><span class="n">hora</span></div>
+          <p class="filtered-empty" id="filtered-empty" hidden>Ninguna consulta coincide con el filtro.</p>
+          <ol class="timeline" id="timeline" aria-label="Consultas y notas"></ol>
+        </div>
+        <footer class="conclusion" id="conclusion" hidden>
+          <div class="conc-head">
+            <button class="conc-label link-plain" data-tip="Ver la nota completa"><span>Conclusión</span> · <span class="conc-kind"></span></button>
+            <span class="grow"></span>
+            <button class="ghost conc-copy" data-target="jira" data-tip="Copiar con formato para pegar en un comentario de Jira"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>jira</span></button>
+            <button class="ghost conc-copy" data-target="slack" data-tip="Copiar con formato para pegar en Slack"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>slack</span></button>
           </div>
-        </section>
-        <section class="panel" id="sum-sources" hidden>
-          <h2>Fuentes consultadas</h2>
-          <ul class="sum-sources"></ul>
-        </section>
-      </aside>
-    </div>
+          <p class="conc-text"></p>
+        </footer>
+      </section>
+      <section class="inspector" id="inspector" aria-label="Detalle">
+        <div class="inspector-empty" id="inspector-empty"><p class="empty">Elige una consulta de la lista para ver su resultado.</p></div>
+        <ul class="cards" id="cards"></ul>
+        <aside class="summary" id="summary" aria-label="Resumen de la sesión" hidden>
+          <h2 class="summary-title">Resumen de la sesión</h2>
+          <section class="panel" id="sum-stats"><h2>Gastos por servicio</h2><div class="stats" aria-label="Llamadas por servicio"></div></section>
+          <section class="panel thread-panel" id="sum-thread" hidden>
+            <h2><span class="btn-icon" data-icon="slack" aria-hidden="true"></span>Hilo de Slack</h2>
+            <p class="thread-hint">Lee las respuestas nuevas del hilo y, si hay algo, las analiza en esta sesión.</p>
+            <button class="slack-latest thread-check"><span class="btn-icon" data-icon="slack" aria-hidden="true"></span><span class="label">Revisar respuestas del hilo</span></button>
+            <div class="thread-status" aria-live="polite" hidden></div>
+          </section>
+          <section class="panel" id="sum-notes" hidden>
+            <h2>Conclusiones</h2>
+            <ul class="sum-notes"></ul>
+          </section>
+          <section class="panel" id="sum-draft" hidden>
+            <h2>Borrador para <span class="draft-card"></span></h2>
+            <p class="sum-draft-text"></p>
+            <div class="sum-actions">
+              <button class="copy-draft" data-target="jira" data-tip="Copiar con formato para pegar en un comentario de Jira"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Jira</span></button>
+              <button class="copy-draft" data-target="slack" data-tip="Copiar con formato para pegar en Slack"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Slack</span></button>
+              <button class="ghost see-draft">Ver completo</button>
+            </div>
+          </section>
+          <section class="panel" id="sum-sources" hidden>
+            <h2>Fuentes consultadas</h2>
+            <ul class="sum-sources"></ul>
+          </section>
+        </aside>
+      </section>
     </div>
 
     <div id="skills-view" class="skills-view" hidden>
@@ -220,6 +167,75 @@
     </section>
   </main>
 
+  <footer class="statusbar" aria-label="Estado">
+    <button class="sb-conns" id="sb-conns" aria-expanded="false" aria-controls="conn-pop" data-tip="Estado de las conexiones"></button>
+    <span class="sb-when"><span id="conn-when"></span><button class="icon-btn" id="recheck" data-tip="Revisar las conexiones ahora" aria-label="Revisar las conexiones ahora"></button></span>
+    <span class="grow"></span>
+    <button class="sb-item sb-slack" id="sb-slack" aria-expanded="false" aria-controls="slack-pop" hidden><span class="sb-dot" aria-hidden="true"></span><span class="sb-slack-text">slack</span></button>
+    <label class="sb-item sb-follow" data-tip="Cuando empieza o se retoma una sesión (tuya o de un análisis de Slack), el visor salta a ella.&#10;Desmárcalo para quedarte en la que estás leyendo." data-tip-place="top"><input type="checkbox" id="follow" checked><span>seguir activa</span></label>
+    <span class="sb-item sb-version"><span class="dot" id="conn" data-tip="Conexión en vivo con el servidor"></span><span id="version"></span></span>
+  </footer>
+
+  <div class="popover conn-pop" id="conn-pop" hidden>
+    <section class="conn-panel" aria-labelledby="conn-title">
+      <div class="conn-head">
+        <span class="conn-title" id="conn-title">Conexiones</span>
+        <span class="conn-summary" id="conn-summary"></span>
+      </div>
+      <div class="conn-body" id="conn-body">
+        <ul class="conn-list" id="conn-list"><li class="conn-empty">Sin chequeos todavía.</li></ul>
+      </div>
+    </section>
+  </div>
+
+  <div class="popover slack-pop" id="slack-pop" hidden>
+    <section class="conn-panel slack-panel" id="slack-panel" aria-labelledby="slack-title" hidden>
+      <div class="conn-head">
+        <span class="conn-title" id="slack-title">Slack</span>
+        <span class="slack-light" id="slack-light" aria-hidden="true"></span>
+        <span class="conn-when" id="slack-when"></span>
+        <button class="switch" role="switch" id="slack-toggle" aria-checked="false" aria-label="Vigilar el canal de soporte"></button>
+      </div>
+      <div class="conn-body" id="slack-body">
+        <p class="slack-status" id="slack-status" aria-live="polite"></p>
+        <div id="slack-alert"></div>
+        <button class="slack-latest" id="slack-latest" data-tip="Busca el último pedido del canal y lo analiza, aunque la vigilancia esté apagada.&#10;Si ya está analizado, te lleva a su sesión."><span class="btn-icon" data-icon="spark" aria-hidden="true"></span><span class="label">Analizar el último mensaje</span></button>
+        <button class="slack-pick" id="slack-pick" data-tip="Elige un día y, de los mensajes de ese día, cuál analizar (o volver a analizar)."><span class="btn-icon" data-icon="clock" aria-hidden="true"></span><span>Elegir un mensaje…</span></button>
+        <div class="slack-status" id="slack-manual" aria-live="polite" hidden></div>
+      </div>
+    </section>
+  </div>
+
+  <dialog id="palette" class="palette" aria-label="Ir a caso, consulta o comando">
+    <div class="pal-input">
+      <span class="btn-icon" data-icon="os" aria-hidden="true"></span>
+      <input type="search" id="search" class="search" placeholder="Busca un caso, texto en las sesiones o un comando" aria-label="Buscar casos, consultas y comandos" autocomplete="off" spellcheck="false">
+      <kbd>esc</kbd>
+    </div>
+    <div class="pal-body">
+      <ul class="pal-commands" id="pal-commands" aria-label="Comandos"></ul>
+      <div class="session-filters">
+        <div class="seg" role="group" aria-label="Origen de la sesión">
+          <button class="seg-btn" data-origin="all" aria-pressed="true"><span>Todas</span><span class="count"></span></button>
+          <button class="seg-btn" data-origin="card" aria-pressed="false"><span class="label">Cards</span><span class="count"></span></button>
+          <button class="seg-btn" data-origin="slack" aria-pressed="false"><span class="btn-icon" data-icon="slack" aria-hidden="true"></span><span>Slack</span><span class="count"></span></button>
+        </div>
+        <div class="refine" role="group" aria-label="Refinar">
+          <button class="chip-toggle" data-refine="errors" aria-pressed="false"><span class="btn-icon" data-icon="warn" aria-hidden="true"></span>Con errores</button>
+          <button class="chip-toggle" data-refine="week" aria-pressed="false"><span class="btn-icon" data-icon="clock" aria-hidden="true"></span>Esta semana</button>
+        </div>
+      </div>
+      <nav id="sessions" aria-label="Sesiones"></nav>
+      <div class="pager" id="session-pager" hidden>
+        <button class="ghost" id="pager-prev" aria-label="Página anterior">‹</button>
+        <span id="pager-info" aria-live="polite"></span>
+        <button class="ghost" id="pager-next" aria-label="Página siguiente">›</button>
+      </div>
+      <nav id="search-results" aria-label="Resultados de búsqueda" hidden></nav>
+    </div>
+    <div class="pal-foot"><span><kbd>↑</kbd><kbd>↓</kbd> moverse</span><span><kbd>↵</kbd> abrir</span><span><kbd>esc</kbd> cerrar</span></div>
+  </dialog>
+
   <dialog id="card-modal" class="card-modal" aria-label="Consulta citada">
     <div class="modal-bar">
       <button class="ghost modal-goto">Ver en el timeline</button>
@@ -232,21 +248,23 @@
     <li class="card query">
       <div class="card-head">
         <span class="svc-icon" aria-hidden="true"></span>
-        <span class="env-pill" hidden></span>
         <span class="tool"></span>
+        <span class="env-pill" hidden></span>
         <span class="origin-pill" hidden></span>
         <button class="ghost run-from" hidden></button>
-        <span class="purpose"></span>
-        <span class="status"></span>
-        <button class="ghost copy-query" hidden><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Copiar consulta</span></button>
-        <button class="toggle-emails" hidden aria-pressed="false">Mostrar correos</button>
-        <button class="cancel" hidden>Cancelar</button>
-        <time></time>
+        <span class="grow"></span>
+        <div class="card-actions">
+          <button class="cancel" hidden>Cancelar</button>
+          <button class="repeat" hidden disabled data-window="same"><span class="btn-icon" data-icon="refresh" aria-hidden="true"></span><span>Re-ejecutar</span></button>
+          <button class="repeat repeat-shift" hidden disabled data-window="shift" data-tip="La misma duración de ventana, terminando ahora"><span class="btn-icon" data-icon="clock" aria-hidden="true"></span><span>Hasta ahora</span></button>
+          <button class="edit-run" hidden data-tip="Editar y ejecutar"><span class="btn-icon" data-icon="edit" aria-hidden="true"></span><span>Editar</span></button>
+          <button class="copy-query" hidden data-tip="Copiar la consulta"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Copiar</span></button>
+          <button class="pin" aria-pressed="false" data-tip="Fijar arriba: evidencia clave del caso (el agente lo ve)"><span class="btn-icon" data-icon="pin" aria-hidden="true"></span><span>Fijar</span></button>
+        </div>
       </div>
-      <div class="meta"></div>
+      <h2 class="purpose"></h2>
+      <div class="meta-line"><span class="status"></span><span class="meta"></span><time></time><button class="ghost toggle-emails" hidden aria-pressed="false">Mostrar correos</button></div>
       <div class="runs" hidden></div>
-      <pre class="query-text"></pre>
-      <details class="params"><summary>Parámetros</summary><pre></pre></details>
       <div class="approval" hidden>
         <p class="approval-reason"></p>
         <div class="approval-actions">
@@ -255,23 +273,25 @@
           <span class="countdown"></span>
         </div>
       </div>
-      <ul class="progress"></ul>
       <div class="error" hidden></div>
-      <div class="result" hidden>
-        <div class="tabs" role="tablist">
-          <button role="tab" data-tab="table" aria-selected="true">Tabla</button>
-          <button role="tab" data-tab="json" aria-selected="false">JSON</button>
-        </div>
-        <div class="tables"></div>
-        <pre class="json" hidden></pre>
-      </div>
       <div class="run-diff" hidden></div>
-      <div class="card-actions">
-        <button class="ghost repeat" hidden disabled data-window="same"><span class="btn-icon" data-icon="refresh" aria-hidden="true"></span><span>Repetir</span></button>
-        <button class="ghost repeat repeat-shift" hidden disabled data-window="shift" data-tip="La misma duración de ventana, terminando ahora"><span class="btn-icon" data-icon="clock" aria-hidden="true"></span><span>Repetir hasta ahora</span></button>
-        <button class="ghost edit-run" hidden><span class="btn-icon" data-icon="edit" aria-hidden="true"></span><span>Editar y ejecutar</span></button>
-        <button class="ghost pin" aria-pressed="false" data-tip="Fijar arriba: evidencia clave del caso (el agente lo ve)"><span class="btn-icon" data-icon="pin" aria-hidden="true"></span><span>Fijar</span></button>
+      <div class="insp-tabs" role="tablist">
+        <button role="tab" data-tab="result" aria-selected="true">Resultado</button>
+        <button role="tab" data-tab="query" aria-selected="false">Consulta</button>
+        <button role="tab" data-tab="params" aria-selected="false">Parámetros</button>
+        <button role="tab" data-tab="json" aria-selected="false">JSON</button>
       </div>
+      <div class="tab-panel" data-panel="result">
+        <div class="result" hidden><div class="tables"></div></div>
+        <div class="query-box"><span class="box-label">Consulta</span><pre class="query-text"></pre></div>
+      </div>
+      <div class="tab-panel" data-panel="query" hidden>
+        <pre class="query-full"></pre>
+        <p class="box-label progress-label">Avance</p>
+        <ul class="progress"></ul>
+      </div>
+      <div class="tab-panel params" data-panel="params" hidden><pre></pre></div>
+      <div class="tab-panel" data-panel="json" hidden><pre class="json">Todavía sin resultado.</pre></div>
     </li>
   </template>
 
@@ -451,7 +471,6 @@
   <script src="/static/skills.js"></script>
   <script src="/static/knowledge.js"></script>
   <script src="/static/slack.js"></script>
-  <script src="/static/scroll-top.js"></script>
   <script src="/static/vendor/gsap.min.js"></script>
   <script src="/static/onboarding.js"></script>
 </body>
