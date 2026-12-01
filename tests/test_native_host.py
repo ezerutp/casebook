@@ -59,7 +59,9 @@ def test_targets_come_from_config_and_mark_the_extension_connected():
     assert set(by_system) == {"os", "os-archive", "cw"}
     assert by_system["cw"] == {"system": "cw", "app_host": "logs.acme.example",
                                "cookie_url": "https://api-logs.acme.example/me",
-                               "origins": ["https://*.acme.example/*", "https://api-logs.acme.example/*", "https://logs.acme.example/*"]}
+                               "origins": ["https://*.acme.example/*", "https://api-logs.acme.example/*", "https://logs.acme.example/*"],
+                               "url": by_system["cw"]["url"]}
+    assert by_system["cw"]["url"].startswith("https://logs.acme.example")
     assert by_system["os"]["app_host"] == acme().opensearch["prod"].domain
     assert native_host.connected()
 
@@ -74,6 +76,23 @@ def test_valid_cookie_is_saved_and_rejected_one_keeps_previous(keyring_, web_log
     result = native_host.last_result("cw")
     assert result["ok"] and result["info"] == ["Sesión de Ana Dev"]
     assert "osid" not in native_host.STATUS_PATH.read_text()
+
+
+def test_network_error_does_not_mark_the_session_as_failed(keyring_, web_logs, monkeypatch):
+    from casebook import login
+
+    native_host.handle(acme(), {"type": "cookies", "system": "cw", "cookie": "osid=ok"})
+    real = login.browser_target
+
+    def unreachable(cfg, system):
+        target = real(cfg, system)
+        target.check = lambda cookie: login.Validation(False, "no pude conectar (timed out)", retry=False)
+        return target
+
+    monkeypatch.setattr(login, "browser_target", unreachable)
+    reply = native_host.handle(acme(), {"type": "cookies", "system": "cw", "cookie": "osid=otra"})
+    assert reply == {"ok": False, "unchecked": True, "detail": "no pude conectar (timed out)"}
+    assert native_host.last_result("cw")["ok"] is True  # lo guardado sigue en verde
 
 
 def test_status_reports_results_without_account_info(keyring_, web_logs):

@@ -5,6 +5,9 @@ Nunca imprime valores de cookies: solo estados y, como mucho, nombres de cookies
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import httpx
@@ -28,6 +31,38 @@ class Check:
     fix: str = ""
 
 
+# --- progreso en vivo ------------------------------------------------------------------------------------------
+# Un chequeo puede contar en qué paso va («levantando el túnel…») sin cambiar su firma: quien lo corre (la CLI)
+# instala un callback por hilo con `reporting`; sin callback, `progress` no hace nada (visor, session_start).
+
+_local = threading.local()
+
+
+def progress(text: str) -> None:
+    report = getattr(_local, "report", None)
+    if report is not None:
+        report(text)
+
+
+@contextmanager
+def reporting(report: Callable[[str], None]) -> Iterator[None]:
+    previous = getattr(_local, "report", None)
+    _local.report = report
+    try:
+        yield
+    finally:
+        _local.report = previous
+
+
+def merge(checks: list[Check], name: str = "") -> Check:
+    """Los chequeos de un sistema en una sola línea: un túnel que se levantó y una sesión vigente no son dos
+    líneas con el mismo nombre, son «✓ túnel …; se levantó de nuevo · sesión vigente»."""
+    if not checks:
+        return Check(name, OK, "sin chequeos")
+    status = FAIL if any(c.status == FAIL for c in checks) else checks[-1].status
+    return Check(checks[0].name or name, status, " · ".join(c.detail for c in checks))
+
+
 def set_cookies(resp: httpx.Response) -> dict[str, str]:
     return {c.name: c.value for c in resp.cookies.jar}
 
@@ -49,8 +84,9 @@ def check_opensearch(cfg: Config, env: str, heal: bool = True) -> list[Check]:
         return [Check(name, FAIL, f"sin cookie guardada. Corre `casebook login {system.id}`")]
     checks = []
 
+    progress("revisando el túnel…")
     if heal:
-        result, action = os_tunnel.ensure(target.ssh_host, target.tunnel_port, target.domain)
+        result, action = os_tunnel.ensure(target.ssh_host, target.tunnel_port, target.domain, progress)
     else:
         result = os_tunnel.state(target.tunnel_port, target.domain)
         action = {os_tunnel.UP: "túnel arriba", os_tunnel.DOWN: "túnel caído", os_tunnel.HUNG: "túnel colgado"}[result]
@@ -59,6 +95,7 @@ def check_opensearch(cfg: Config, env: str, heal: bool = True) -> list[Check]:
         return checks
     checks.append(Check(name, OK if action == "túnel arriba" else WARN, f"{action} (puerto {target.tunnel_port})"))
 
+    progress("revisando la sesión…")
     url = f"https://127.0.0.1:{target.tunnel_port}/_dashboards/api/v1/configuration/account"
     try:
         with httpx.Client(timeout=15) as client:
@@ -89,6 +126,7 @@ def check_db(cfg: Config, system=None) -> list[Check]:
     if not credentials.get_db_login(source, system.keyring):
         return [Check(name, FAIL, f"sin credenciales en {credentials.describe_source(source, system.id)}: "
                       f"{source.hint}")]
+    progress("conectando a la base…")
     try:
         client = MySQLClient(cfg.mysql[system.env], cfg.db, system.keyring, system.id)
     except BackendError as exc:
@@ -197,97 +235,123 @@ def check_extension() -> Check:
 
 
 def check_prereqs(cfg: Config) -> list[Check]:
+    return [c for _, step in prereq_steps(cfg) for c in step()]
+
+
+def prereq_steps(cfg: Config) -> list[tuple[str, Callable[[], list[Check]]]]:
+    """Los requisitos en pasos con título, para que la CLI muestre «3/7 servidores SSH» mientras corren. Se corren
+    en orden: el paso de servidores usa lo que encontró el de hosts."""
     import shutil
 
     from .backends import ssh_diag
 
     name = "requisitos"
-    out: list[Check] = []
     if not shutil.which("ssh"):
-        return [Check(name, FAIL, "no está instalado ssh (los túneles de OpenSearch y MySQL lo necesitan)",
-                      "Conexión", "ssh")]
-
-    # Hosts de ~/.ssh/config: los túneles de OpenSearch y el de MySQL.
-    hosts = [
-        *[(target.ssh_host, f"OpenSearch {env}", target.tunnel_port if target.provider == "dashboards-proxy" else None)
-          for env, target in cfg.opensearch.items() if target.ssh_host],
-        *[(src.ssh_host, "MySQL" if env == config.DEFAULT else f"MySQL {env}", None)
-          for env, src in cfg.mysql.items() if src.ssh_host],
-    ]
-    if not cfg.opensearch and not cfg.cloudwatch and not cfg.mysql:
-        where = f"el pack {cfg.pack.name}" if cfg.pack else "ningún pack"
-        out.append(Check(name, WARN, f"no hay fuentes configuradas ({where} ni config.toml): instala el pack de tu "
-                         "equipo con `casebook pack install <carpeta>` o agrega [sources.*] en config.toml",
-                         "Sistema", "sources"))
+        return [("ssh", lambda: [Check(name, FAIL, "no está instalado ssh (los túneles de OpenSearch y MySQL lo "
+                                       "necesitan)", "Conexión", "ssh")])]
     servers: dict[tuple[str, int], str] = {}
-    seen: set[tuple[str, int | None]] = set()
-    for host, role, forward_port in hosts:
-        if (host, forward_port) in seen:  # dos bases (prod y qa) detrás del mismo bastión: un solo chequeo
-            continue
-        seen.add((host, forward_port))
-        conf = ssh_diag.ssh_config(host)
-        if not ssh_diag.host_defined(host, conf):
-            out.append(Check(name, FAIL, f"falta el host `{host}` en ~/.ssh/config ({role})", "Conexión",
-                             f"ssh-host:{host}"))
-            continue
-        hostname, port = conf["hostname"][0], int(conf.get("port", ["22"])[0])
-        # `ssh -G` da "9123 [dominio]:443" (o "127.0.0.1:9123 ..."): el puerto local es el final del primer campo.
-        local_ports = {f.split()[0].rsplit(":", 1)[-1] for f in conf.get("localforward", []) if f.strip()}
-        if forward_port and str(forward_port) not in local_ports:
-            out.append(Check(name, FAIL, f"el host `{host}` no tiene `LocalForward {forward_port} <dominio de OpenSearch>:443`",
-                             "Conexión", f"ssh-host:{host}"))
-        else:
-            out.append(Check(name, OK, f"host `{host}` en ~/.ssh/config → {hostname} ({role})", "Conexión",
-                             f"ssh-host:{host}"))
-        proxied = any(v and v != "none" for v in conf.get("proxyjump", []) + conf.get("proxycommand", []))
-        if not proxied:
-            servers[(hostname, port)] = host
 
-    # La prueba directa de VPN / IP permitida: ¿abre el puerto de ssh del servidor?
-    for (hostname, port), host in servers.items():
-        ok, detail = ssh_diag.tcp_reachable(hostname, port)
-        if ok:
-            out.append(Check(name, OK, f"servidor SSH {detail}", "Conexión", f"ssh-server:{hostname}"))
-        else:
-            out.append(Check(name, FAIL, f"servidor SSH {detail} → tu máquina no llega: {cfg.network_hint}",
-                             "Conexión", f"ssh-server:{hostname}"))
+    def sources() -> list[Check]:
+        if cfg.opensearch or cfg.cloudwatch or cfg.mysql:
+            return []
+        where = f"el pack {cfg.pack.name}" if cfg.pack else "ningún pack"
+        return [Check(name, WARN, f"no hay fuentes configuradas ({where} ni config.toml): instala el pack de tu "
+                      "equipo con `casebook pack install <carpeta>` o agrega [sources.*] en config.toml",
+                      "Sistema", "sources")]
 
-    for env, src in cfg.mysql.items():
-        source = src.credentials
-        if source.kind == "keyring":
-            continue
-        where = credentials.describe_source(source)
-        base = "la base" if env == config.DEFAULT else f"la base {env}"
-        key = "db-credentials" if env == config.DEFAULT else f"db-credentials:{env}"
-        if credentials.external_db_login(source):
-            out.append(Check(name, OK, f"credenciales de {base} en {where}", "Credenciales", key))
-        else:
-            out.append(Check(name, FAIL, f"no hay credenciales de {base} en {where}: {source.hint}",
-                             "Credenciales", key, source.fix))
+    def ssh_hosts() -> list[Check]:
+        # Hosts de ~/.ssh/config: los túneles de OpenSearch y el de MySQL.
+        hosts = [
+            *[(target.ssh_host, f"OpenSearch {env}",
+               target.tunnel_port if target.provider == "dashboards-proxy" else None)
+              for env, target in cfg.opensearch.items() if target.ssh_host],
+            *[(src.ssh_host, "MySQL" if env == config.DEFAULT else f"MySQL {env}", None)
+              for env, src in cfg.mysql.items() if src.ssh_host],
+        ]
+        out: list[Check] = []
+        seen: set[tuple[str, int | None]] = set()
+        for host, role, forward_port in hosts:
+            if (host, forward_port) in seen:  # dos bases (prod y qa) detrás del mismo bastión: un solo chequeo
+                continue
+            seen.add((host, forward_port))
+            conf = ssh_diag.ssh_config(host)
+            if not ssh_diag.host_defined(host, conf):
+                out.append(Check(name, FAIL, f"falta el host `{host}` en ~/.ssh/config ({role})", "Conexión",
+                                 f"ssh-host:{host}"))
+                continue
+            hostname, port = conf["hostname"][0], int(conf.get("port", ["22"])[0])
+            # `ssh -G` da "9123 [dominio]:443" (o "127.0.0.1:9123 ..."): el puerto local es el final del primer campo.
+            local_ports = {f.split()[0].rsplit(":", 1)[-1] for f in conf.get("localforward", []) if f.strip()}
+            if forward_port and str(forward_port) not in local_ports:
+                out.append(Check(name, FAIL, f"el host `{host}` no tiene `LocalForward {forward_port} <dominio de "
+                                 "OpenSearch>:443`", "Conexión", f"ssh-host:{host}"))
+            else:
+                out.append(Check(name, OK, f"host `{host}` en ~/.ssh/config → {hostname} ({role})", "Conexión",
+                                 f"ssh-host:{host}"))
+            proxied = any(v and v != "none" for v in conf.get("proxyjump", []) + conf.get("proxycommand", []))
+            if not proxied:
+                servers[(hostname, port)] = host
+        return out
 
-    aliases = _shell_aliases(cfg.doctor_aliases) if cfg.doctor_aliases else {}
-    if aliases is None:
-        out.append(Check(name, WARN, "no pude leer los alias de tu shell", "Sistema", "aliases"))
-    else:
-        missing = [a for a, present in aliases.items() if not present]
+    def ssh_servers() -> list[Check]:
+        # La prueba directa de VPN / IP permitida: ¿abre el puerto de ssh del servidor?
+        out: list[Check] = []
+        for (hostname, port), host in servers.items():
+            ok, detail = ssh_diag.tcp_reachable(hostname, port)
+            if ok:
+                out.append(Check(name, OK, f"servidor SSH {detail}", "Conexión", f"ssh-server:{hostname}"))
+            else:
+                out.append(Check(name, FAIL, f"servidor SSH {detail} → tu máquina no llega: {cfg.network_hint}",
+                                 "Conexión", f"ssh-server:{hostname}"))
+        return out
+
+    def db_credentials() -> list[Check]:
+        out: list[Check] = []
+        for env, src in cfg.mysql.items():
+            source = src.credentials
+            if source.kind == "keyring":
+                continue
+            where = credentials.describe_source(source)
+            base = "la base" if env == config.DEFAULT else f"la base {env}"
+            key = "db-credentials" if env == config.DEFAULT else f"db-credentials:{env}"
+            if credentials.external_db_login(source):
+                out.append(Check(name, OK, f"credenciales de {base} en {where}", "Credenciales", key))
+            else:
+                out.append(Check(name, FAIL, f"no hay credenciales de {base} en {where}: {source.hint}",
+                                 "Credenciales", key, source.fix))
+        return out
+
+    def aliases() -> list[Check]:
+        if not cfg.doctor_aliases:
+            return []
+        found = _shell_aliases(cfg.doctor_aliases)
+        if found is None:
+            return [Check(name, WARN, "no pude leer los alias de tu shell", "Sistema", "aliases")]
+        missing = [a for a, present in found.items() if not present]
         if missing:
-            out.append(Check(name, WARN, f"no encontré los alias {', '.join(missing)} en tu shell (el paquete no los "
-                             "necesita, pero usa sus mismos hosts y credenciales: revisa el setup del equipo)",
-                             "Sistema", "aliases"))
-        elif cfg.doctor_aliases:
-            out.append(Check(name, OK, f"alias del equipo: {', '.join(cfg.doctor_aliases)}", "Sistema", "aliases"))
+            return [Check(name, WARN, f"no encontré los alias {', '.join(missing)} en tu shell (el paquete no los "
+                          "necesita, pero usa sus mismos hosts y credenciales: revisa el setup del equipo)",
+                          "Sistema", "aliases")]
+        return [Check(name, OK, f"alias del equipo: {', '.join(cfg.doctor_aliases)}", "Sistema", "aliases")]
 
-    out.append(check_extension())
+    def keyring_backend() -> list[Check]:
+        try:
+            import keyring
 
-    try:
-        import keyring
+            backend = type(keyring.get_keyring()).__name__
+            if "fail" in backend.lower() or "null" in backend.lower():
+                return [Check(name, FAIL, f"no hay un keyring usable ({backend}): instala gnome-keyring o kwallet",
+                              "Credenciales", "keyring")]
+            return [Check(name, OK, f"keyring: {backend}", "Credenciales", "keyring")]
+        except Exception as exc:  # cualquier problema del backend de keyring
+            return [Check(name, FAIL, f"keyring: {exc}", "Credenciales", "keyring")]
 
-        backend = type(keyring.get_keyring()).__name__
-        if "fail" in backend.lower() or "null" in backend.lower():
-            out.append(Check(name, FAIL, f"no hay un keyring usable ({backend}): instala gnome-keyring o kwallet",
-                             "Credenciales", "keyring"))
-        else:
-            out.append(Check(name, OK, f"keyring: {backend}", "Credenciales", "keyring"))
-    except Exception as exc:  # cualquier problema del backend de keyring
-        out.append(Check(name, FAIL, f"keyring: {exc}", "Credenciales", "keyring"))
-    return out
+    return [
+        ("fuentes configuradas", sources),
+        ("hosts en ~/.ssh/config", ssh_hosts),
+        ("servidores SSH (VPN / IP permitida)", ssh_servers),
+        ("credenciales de las bases", db_credentials),
+        ("alias de la shell", aliases),
+        ("extensión de Chrome", lambda: [check_extension()]),
+        ("keyring", keyring_backend),
+    ]

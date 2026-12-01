@@ -111,7 +111,8 @@ def handle(cfg, message: dict) -> dict:
             # Los permisos que tiene que tener la extensión para este sistema (se piden desde el popup).
             origins = sorted({f"https://{app_host}/*", f"https://{cookie_host}/*",
                               *(f"https://*.{d.lstrip('.')}/*" for d in target.cookie_domains)})
-            out.append({"system": system.id, "app_host": app_host, "cookie_url": target.cookie_url, "origins": origins})
+            out.append({"system": system.id, "app_host": app_host, "cookie_url": target.cookie_url, "origins": origins,
+                        "url": target.url})
         return {"targets": out}
     if kind == "status":
         # Para el popup: resultados y horas, sin cookies ni datos de la cuenta.
@@ -140,6 +141,9 @@ def handle(cfg, message: dict) -> dict:
             credentials.set_cookie(system, result.cookie or cookie)
             _update_status(system_id, ok=True, detail="sesión guardada", info=list(result.info))
             return {"ok": True, "detail": "sesión guardada"}
+        if not result.retry:
+            # No se pudo probar (túnel, red): no dice nada de la cookie, así que no marca la sesión como fallida.
+            return {"ok": False, "unchecked": True, "detail": result.detail}
         # Una cookie rechazada no pisa lo guardado: puede ser un login a medio completar.
         _update_status(system_id, ok=False, detail=result.detail)
         return {"ok": False, "detail": result.detail}

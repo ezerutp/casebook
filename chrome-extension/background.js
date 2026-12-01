@@ -56,7 +56,8 @@ async function push(system) {
   if (!target) return { ok: false, detail: "no hay native host" };
   if (!(await allowed(target))) return { ok: false, detail: `falta dar permiso a ${target.app_host}: ábrelo desde el popup` };
   const cookies = await chrome.cookies.getAll({ url: target.cookie_url });
-  if (!cookies.length) return { ok: false, detail: `este perfil no tiene sesión en ${target.app_host}` };
+  // Sin cookie en Chrome no hay nada que enviar; no es un error si la sesión guardada sigue sirviendo.
+  if (!cookies.length) return { ok: false, absent: true, detail: `este perfil no tiene sesión en ${target.app_host}` };
   lastPush[system] = Date.now();
   const cookie = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
   try {
@@ -120,13 +121,13 @@ chrome.permissions.onAdded.addListener(() => {
   pushAll();
 });
 
-// «Enviar sesiones ahora» del popup: sin esperar el intervalo mínimo; responde cuando el host contestó.
+// «Enviar» del popup (uno o todos): sin esperar el intervalo mínimo; responde cuando el host contestó.
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.type !== "push-now") return false;
-  targets = null; // por si el host no estaba registrado cuando arrancó el service worker
-  targetsFailedAt = 0;
+  if (!targets) targetsFailedAt = 0; // por si el host no estaba registrado cuando arrancó el service worker
+  const only = Array.isArray(message.systems) ? new Set(message.systems) : null;
   getTargets()
-    .then((all) => Promise.all(all.map(async (t) => {
+    .then((all) => Promise.all(all.filter((t) => !only || only.has(t.system)).map(async (t) => {
       clearTimeout(timers[t.system]);
       return [t.system, await push(t.system)];
     })))
