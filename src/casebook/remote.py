@@ -41,6 +41,10 @@ STOP_TIMEOUT_S = 5.0
 LOG_LINES = 30
 
 log = logging.getLogger("casebook.remote")
+# Para resumir la salida de cloudflared en el motivo del fallo.
+RATE_LIMITED = re.compile(r"\b429\b|too many requests", re.I)
+LOG_ERROR = re.compile(r"\b(ERR|FTL|error|failed)\b", re.I)
+LOG_PREFIX = re.compile(r"^\S+Z\s+(INF|WRN|ERR|FTL|DBG)\s+")
 
 
 class RemoteError(RuntimeError):
@@ -276,7 +280,7 @@ class Remote:
         if not ready.done():
             await proc.wait()
             ready.set_exception(RemoteError(f"cloudflared terminó (código {proc.returncode}) sin abrir el túnel. "
-                                            f"{self._tail()}"))
+                                            f"{self._tail()}".strip()))
 
     async def _watch(self, proc: asyncio.subprocess.Process | None) -> None:
         """Si cloudflared se cae solo, el remoto se apaga y el estado dice por qué."""
@@ -292,8 +296,19 @@ class Remote:
                     log.warning("visor remoto apagado: %s", self.error)
 
     def _tail(self) -> str:
-        lines = [ln for ln in self._log if ln.strip()][-3:]
-        return ("Lo último que dijo: " + " | ".join(lines)) if lines else ""
+        """Por qué falló, en una frase: lo que cloudflared dice al arrancar (el aviso de los quick tunnels, la hora,
+        el nivel) no explica nada. La salida completa va al log."""
+        lines = [ln.strip() for ln in self._log if ln.strip()]
+        if lines:
+            log.warning("salida de cloudflared:\n%s", "\n".join(lines))
+        if any(RATE_LIMITED.search(ln) for ln in lines):
+            return ("Cloudflare está limitando los quick tunnels (429: demasiados pedidos seguidos). "
+                    "Espera unos minutos y vuelve a encenderlo, o usa un túnel con nombre (remote.mode = named).")
+        errors = [ln for ln in lines if LOG_ERROR.search(ln)] or lines[-1:]
+        if not errors:
+            return ""
+        why = LOG_PREFIX.sub("", errors[-1])
+        return f"Dijo: {why[:240] + '…' if len(why) > 240 else why}"
 
     async def _teardown(self, kill: bool = True) -> None:
         # Primero el token y las cookies: desde ya, la puerta remota responde 401 y sus SSE terminan.

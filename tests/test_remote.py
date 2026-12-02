@@ -235,3 +235,27 @@ def test_el_stream_empieza_con_hello(setup):
     app.state.stopping = True  # el stream manda lo inicial y termina
     body = TestClient(app).get("/api/stream?after=0").text
     assert body.startswith("retry: 2000\n\nevent: hello\ndata: {}\n\n")
+
+
+def test_quick_tunnel_limitado(setup):
+    """El 429 de Cloudflare se explica en una frase, sin el aviso largo con el que arranca cloudflared."""
+    body = ("print('2026-12-02T01:46:49Z INF Thank you for trying Cloudflare Tunnel. Doing so, without a Cloudflare "
+            "account, is a quick way to experiment', file=sys.stderr, flush=True)\n"
+            "print('2026-12-02T01:46:49Z INF Requesting new quick Tunnel on trycloudflare.com...', file=sys.stderr)\n"
+            "print('2026-12-02T01:46:50Z ERR Error unmarshaling QuickTunnel response: error code: 1015 "
+            "status_code=\"429 Too Many Requests\"', file=sys.stderr, flush=True)\n"
+            "print('2026-12-02T01:46:50Z failed to unmarshal quick Tunnel', file=sys.stderr, flush=True); sys.exit(1)")
+    app, remote, _ = setup(body)
+    with pytest.raises(RemoteError) as exc:
+        run(remote.start())
+    msg = str(exc.value)
+    assert "429" in msg and "Espera unos minutos" in msg and "Thank you" not in msg
+
+
+def test_motivo_sin_hora_ni_nivel(setup):
+    body = ("print('2026-12-02T01:46:49Z INF Thank you for trying Cloudflare Tunnel.', file=sys.stderr)\n"
+            "print('2026-12-02T01:46:50Z ERR failed to dial edge: i/o timeout', file=sys.stderr, flush=True)\n"
+            "sys.exit(1)")
+    app, remote, _ = setup(body)
+    with pytest.raises(RemoteError, match=r"código 1\) sin abrir el túnel\. Dijo: failed to dial edge: i/o timeout$"):
+        run(remote.start())
