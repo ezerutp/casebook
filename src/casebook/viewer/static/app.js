@@ -2805,6 +2805,65 @@ $("#m-search").addEventListener("input", (e) => {
   }, 250);
 });
 
+// --- ancho de la lista: el borde con el inspector se arrastra (o ←/→ con el foco), doble clic vuelve al de siempre ---
+(() => {
+  const KEY = "casebook-list-w", MIN = 360, MIN_INSPECTOR = 420;
+  const handle = $("#list-resize"), consoleEl = $("#sessions-view"), list = $(".list-col");
+  if (!handle || !consoleEl || !list) return;
+  let wanted = null; // el ancho que eligió; si la ventana se achica se ajusta, pero vuelve a este al agrandarla
+  try { wanted = Number(localStorage.getItem(KEY)) || null; } catch {}
+  const max = () => Math.max(MIN, consoleEl.getBoundingClientRect().width - MIN_INSPECTOR);
+  const show = () => {
+    if (wanted == null) { consoleEl.style.removeProperty("--list-w"); return; }
+    const px = Math.round(Math.min(max(), Math.max(MIN, wanted)));
+    consoleEl.style.setProperty("--list-w", `${px}px`);
+    handle.setAttribute("aria-valuenow", String(px));
+  };
+  const set = (w, save = true) => {
+    wanted = Math.round(Math.min(max(), Math.max(MIN, w)));
+    show();
+    if (save) try { localStorage.setItem(KEY, String(wanted)); } catch {}
+  };
+  const width = () => list.getBoundingClientRect().width;
+  handle.setAttribute("aria-valuemin", String(MIN));
+  show();
+
+  handle.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    const startX = e.clientX, startW = width();
+    document.body.classList.add("resizing-cols");
+    const move = (ev) => set(startW + ev.clientX - startX, false);
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+      document.body.classList.remove("resizing-cols");
+      set(width());
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
+  });
+  const reset = () => {
+    wanted = null;
+    show();
+    handle.removeAttribute("aria-valuenow");
+    try { localStorage.removeItem(KEY); } catch {}
+  };
+  handle.addEventListener("dblclick", reset);
+  handle.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 64 : 16;
+    if (e.key === "ArrowLeft") set(width() - step);
+    else if (e.key === "ArrowRight") set(width() + step);
+    else if (e.key === "Home") reset();
+    else return;
+    e.preventDefault();
+  });
+  window.addEventListener("resize", show);
+})();
+
 (async function main() {
   fillIcons();
   // Se fija el cursor antes de cargar, así no se pierde nada entre la carga y la conexión SSE.
