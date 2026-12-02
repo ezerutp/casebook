@@ -1013,6 +1013,23 @@ tr:hover td { background: var(--code-bg); }
 .field-help code { font-size: 11.5px; }
 .field-help .reset { border: 0; background: none; padding: 0; color: var(--accent); font-size: 12.5px; }
 .field-control { display: flex; align-items: center; gap: 8px; justify-content: flex-end; flex: none; }
+.field:has(> .howto) { flex-wrap: wrap; }
+.info-btn { display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%;
+  background: none; color: var(--muted); cursor: help; }
+.info-btn svg { width: 16px; height: 16px; }
+.info-btn:hover, .info-btn[aria-expanded="true"] { color: var(--accent); background: var(--accent-soft); }
+.howto { flex-basis: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+  font-size: 13px; line-height: 1.5; }
+.howto p { margin: 0; }
+.howto-title { font-weight: 600; }
+.howto-sum { color: var(--muted); margin-top: 2px !important; }
+.howto ol { margin: 10px 0; padding-left: 20px; display: grid; gap: 8px; }
+.howto ol > li { min-width: 0; }
+/* El comando entero se puede leer (desliza si es largo) y se copia con el botón: no se corta con «…». */
+.howto li .cmd { margin-top: 4px; }
+.howto li .cmd code { min-width: 0; overflow-x: auto; text-overflow: clip; font-size: 12px; scrollbar-width: thin; }
+.howto-docs { font-size: 12.5px; color: var(--muted); }
+.howto-docs a { color: var(--accent); }
 .tag { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; }
 .tag.changed { color: var(--accent); background: var(--accent-soft); }
 .tag.restart { color: var(--run); background: var(--run-soft); }

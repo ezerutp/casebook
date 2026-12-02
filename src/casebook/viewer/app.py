@@ -708,6 +708,12 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
     def remote_status(session_id: int | None = None) -> dict:
         return remote.status(session_id)
 
+    @app.get("/api/remote/guide")
+    def remote_guide(mode: str = "tailscale") -> dict:
+        """Cómo instalar y configurar un modo del remoto en esta máquina (el botón ⓘ de Ajustes)."""
+        from ..remote import guide
+        return guide(mode)
+
     @app.post("/api/remote/start", dependencies=[Depends(require_viewer)])
     async def remote_start(body: RemoteStart = Body(default_factory=RemoteStart)) -> dict:
         try:

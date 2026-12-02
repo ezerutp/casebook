@@ -17,6 +17,8 @@ from .backends import os_tunnel
 from .config import Config
 
 OK, WARN, FAIL = "ok", "warn", "fail"
+# Un requisito opcional que falta: no es un problema, se explica cómo dejarlo listo por si se quiere usar.
+INFO = "info"
 
 
 @dataclass
@@ -346,62 +348,61 @@ def prereq_steps(cfg: Config) -> list[tuple[str, Callable[[], list[Check]]]]:
         except Exception as exc:  # cualquier problema del backend de keyring
             return [Check(name, FAIL, f"keyring: {exc}", "Credenciales", "keyring")]
 
-    def cloudflared() -> list[Check]:
-        """El visor remoto es opcional: sin cloudflared solo se avisa si el túnel con nombre está configurado."""
-        import subprocess
-
-        exe = shutil.which(cfg.remote_cloudflared)
-        named = cfg.remote_mode == "named" and bool(cfg.remote_tunnel)
-        if not exe:
-            if named:
-                return [Check(name, FAIL, f"no encuentro cloudflared ({cfg.remote_cloudflared}) y el visor remoto "
-                              f"usa el túnel `{cfg.remote_tunnel}`: instálalo o corrige remote.cloudflared",
-                              "Sistema", "cloudflared")]
-            return [Check(name, OK, "cloudflared no instalado (solo hace falta para el visor remoto)", "Sistema",
-                          "cloudflared")]
-        try:
-            out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=10)
-            version = (out.stdout or out.stderr).strip().splitlines()[0] if (out.stdout or out.stderr) else exe
-        except (OSError, subprocess.TimeoutExpired):
-            version = exe
-        checks = [Check(name, OK, f"visor remoto: {version}", "Sistema", "cloudflared")]
-        if named:
-            try:
-                info = subprocess.run([exe, "tunnel", "info", cfg.remote_tunnel], capture_output=True, text=True,
-                                      timeout=20)
-                ok = info.returncode == 0
-                why = (info.stderr or info.stdout).strip().splitlines()[-1:] if not ok else []
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                ok, why = False, [str(exc)]
-            checks.append(Check(name, OK if ok else FAIL,
-                                f"túnel `{cfg.remote_tunnel}` con credenciales" if ok else
-                                f"el túnel `{cfg.remote_tunnel}` no está listo ({' '.join(why) or 'sin detalle'}): "
-                                "`cloudflared tunnel login` y `cloudflared tunnel create`", "Sistema",
-                                "cloudflared-tunnel"))
-        return checks
-
-    def tailscale() -> list[Check]:
-        """Lo que usa el visor remoto por defecto. Opcional: sin Tailscale solo se avisa si el modo es tailscale."""
+    def remote_viewer() -> list[Check]:
+        """El visor remoto es opcional: revisa lo que usa el modo elegido y, si falta, explica cómo dejarlo listo
+        (los mismos pasos que el botón ⓘ de Ajustes → Acceso remoto)."""
         import json
         import subprocess
 
-        exe = shutil.which(cfg.remote_tailscale)
+        from . import remote
+
+        mode = cfg.remote_mode
+        how = remote.guide_text(mode)
+        name = "visor remoto (opcional)"
+
+        def missing(what: str, status: str = INFO) -> list[Check]:
+            # La primera frase es la línea corta de la terminal; el resto, con --detalle (y en el visor).
+            return [Check(name, status, f"opcional, visor remoto ({mode}): {what} (guía: Ajustes › Acceso remoto ⓘ, "
+                          f"o casebook doctor --detalle). Pasos:\n{how}", "Sistema", f"remote-{mode}")]
+
+        def run(*args: str, timeout: float = 15) -> subprocess.CompletedProcess | None:
+            try:
+                return subprocess.run(list(args), capture_output=True, text=True, timeout=timeout)
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+
+        if mode == "tailscale":
+            exe = shutil.which(cfg.remote_tailscale)
+            if not exe:
+                return missing("Tailscale no está instalado")
+            out = run(exe, "status", "--json")
+            try:
+                st = json.loads(out.stdout) if out and out.returncode == 0 else {}
+            except ValueError:
+                st = {}
+            host = (st.get("Self") or {}).get("DNSName", "").rstrip(".")
+            if st.get("BackendState") != "Running" or not host:
+                return missing(f"Tailscale instalado pero sin conectar ({st.get('BackendState') or 'sin respuesta'})")
+            return [Check(name, OK, f"visor remoto listo en https://{host} (Tailscale, solo tu tailnet)", "Sistema",
+                          "remote-tailscale")]
+
+        exe = shutil.which(cfg.remote_cloudflared)
         if not exe:
-            status = WARN if cfg.remote_mode == "tailscale" else OK
-            return [Check(name, status, "tailscale no instalado: el visor remoto lo usa por defecto "
-                          "(https://tailscale.com/download, o remote.mode = quick)" if status == WARN else
-                          "tailscale no instalado (solo hace falta para el visor remoto)", "Sistema", "tailscale")]
-        try:
-            out = subprocess.run([exe, "status", "--json"], capture_output=True, text=True, timeout=15)
-            st = json.loads(out.stdout) if out.returncode == 0 else {}
-        except (OSError, subprocess.TimeoutExpired, ValueError):
-            st = {}
-        host = (st.get("Self") or {}).get("DNSName", "").rstrip(".")
-        if st.get("BackendState") == "Running" and host:
-            return [Check(name, OK, f"visor remoto en https://{host} (solo tu tailnet)", "Sistema", "tailscale")]
-        state = st.get("BackendState") or "sin respuesta"
-        return [Check(name, WARN if cfg.remote_mode == "tailscale" else OK,
-                      f"tailscale instalado pero no conectado ({state}): `tailscale up`", "Sistema", "tailscale")]
+            return missing("cloudflared no está instalado")
+        out = run(exe, "--version", timeout=10)
+        text = (out.stdout or out.stderr).strip() if out else ""
+        version = text.splitlines()[0] if text else exe
+        if mode != "named":
+            return [Check(name, OK, f"visor remoto listo (quick tunnel): {version}", "Sistema", "remote-quick")]
+        if not (cfg.remote_tunnel and cfg.remote_hostname):
+            return missing("falta remote.tunnel o remote.hostname")
+        info = run(exe, "tunnel", "info", cfg.remote_tunnel, timeout=20)
+        if not info or info.returncode != 0:
+            why = (info.stderr or info.stdout).strip().splitlines()[-1:] if info else ["sin respuesta"]
+            # Lo configuraste para usarlo y no anda: aviso, no solo información.
+            return missing(f"el túnel `{cfg.remote_tunnel}` no está listo ({' '.join(why) or 'sin detalle'})", WARN)
+        return [Check(name, OK, f"visor remoto listo: túnel `{cfg.remote_tunnel}` en https://{cfg.remote_hostname} "
+                      f"({version})", "Sistema", "remote-named")]
 
     return [
         ("fuentes configuradas", sources),
@@ -411,6 +412,5 @@ def prereq_steps(cfg: Config) -> list[tuple[str, Callable[[], list[Check]]]]:
         ("alias de la shell", aliases),
         ("extensión de Chrome", lambda: [check_extension()]),
         ("keyring", keyring_backend),
-        ("tailscale (visor remoto)", tailscale),
-        ("cloudflared (visor remoto)", cloudflared),
+        ("visor remoto (opcional)", remote_viewer),
     ]

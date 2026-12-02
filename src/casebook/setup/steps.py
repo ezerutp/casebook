@@ -358,7 +358,7 @@ def prereqs() -> list[Item]:
     from .. import doctor
 
     cfg = config.load()
-    status = {doctor.OK: OK, doctor.WARN: WARN, doctor.FAIL: FAIL}
+    status = {doctor.OK: OK, doctor.WARN: WARN, doctor.FAIL: FAIL, doctor.INFO: INFO}
     items = [Item(status[c.status], c.detail, group=c.group or "Sistema", key=c.key, fix=c.fix)
              for c in doctor.check_prereqs(cfg) if "extensión de Chrome" not in c.detail]
     if shutil.which("notify-send"):

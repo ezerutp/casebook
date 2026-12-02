@@ -8,7 +8,7 @@ const FIELDS = {
   "viewer.port": { label: "Puerto del visor", help: "Si está ocupado, el servidor asume que ya hay otro visor abierto." },
   "viewer.auto_open": { label: "Abrir el visor solo", help: "En la primera <code>session_start</code>, si no hay ninguna pestaña conectada." },
   "jira.base_url": { label: "Link a las cards", help: "Base de los links de “Abrir card”, por ejemplo <code>https://&lt;sitio&gt;.atlassian.net/browse/</code>. Vacío lo oculta.", placeholder: "https://…/browse/" },
-  "remote.mode": { label: "Tipo de túnel", help: "<code>tailscale</code>: solo tus dispositivos con Tailscale, URL fija <code>*.ts.net</code>, sin límite de encendidos. <code>quick</code>: cloudflared sin cuenta, una URL <code>*.trycloudflare.com</code> nueva cada vez y pocos intentos seguidos. <code>named</code>: tu túnel de cloudflared con tu dominio." },
+  "remote.mode": { label: "Tipo de túnel", guide: true, help: "<code>tailscale</code>: solo tus dispositivos con Tailscale, URL fija <code>*.ts.net</code>, sin límite de encendidos. <code>quick</code>: cloudflared sin cuenta, una URL <code>*.trycloudflare.com</code> nueva cada vez y pocos intentos seguidos. <code>named</code>: tu túnel de cloudflared con tu dominio." },
   "remote.tunnel": { label: "Túnel con nombre", help: "El de <code>cloudflared tunnel create</code> (solo en modo <code>named</code>).", placeholder: "casebook" },
   "remote.hostname": { label: "Dominio", help: "El que apuntaste al túnel con <code>cloudflared tunnel route dns</code> (solo en modo <code>named</code>).", placeholder: "casebook.tudominio.com" },
   "remote.port": { label: "Puerto de la puerta remota", help: "Solo lo usa cloudflared, en <code>127.0.0.1</code>. Pide el token del link; el puerto del visor local no cambia." },
@@ -41,7 +41,7 @@ const SECTIONS = [
   { id: "loop", title: "Loop", desc: "Revisar las conclusiones antes de finalizar la investigación.", keys: ["loop.enabled", "loop.max_additional_reviews"] },
   { id: "visor", title: "Visor", desc: "Cómo se sirve y se comporta esta página.",
     keys: ["viewer.host", "viewer.port", "viewer.auto_open", "jira.base_url"] },
-  { id: "remoto", title: "Acceso remoto", desc: "Seguir el visor desde el celular u otra máquina por un túnel de cloudflared. Lo enciende y lo apaga el agente cuando se lo pides; el link lleva un token y hay que tratarlo como una contraseña.",
+  { id: "remoto", title: "Acceso remoto", desc: "Seguir el visor desde el celular u otra máquina, por Tailscale o un túnel de cloudflared. Lo enciende y lo apaga el agente cuando se lo pides; el link lleva un token y hay que tratarlo como una contraseña.",
     keys: ["remote.mode", "remote.tunnel", "remote.hostname", "remote.port", "remote.tailscale", "remote.cloudflared"] },
   { id: "guardas", title: "Guardas y costos", desc: "Límites que se revisan antes de correr una consulta. Lo que los supera pide aprobación aquí o se rechaza.",
     keys: ["cloudwatch.max_cost_usd", "viewer.approval_timeout_s", "cloudwatch.max_window_days", "opensearch.max_size",
@@ -146,8 +146,78 @@ const settingsView = (() => {
       <div class="field-control"></div>`;
     $(".field-name span", row).textContent = meta.label;
     $(".field-control", row).append(control(s, meta));
+    if (meta.guide) addGuide(row, s);
     paintField(row, s);
     return row;
+  }
+
+  // El botón ⓘ: cómo instalar y configurar lo que está elegido (pasos de /api/remote/guide, según el SO del visor).
+  function addGuide(row, s) {
+    const btn = document.createElement("button");
+    btn.className = "info-btn";
+    btn.type = "button";
+    btn.dataset.tip = "Explícame cómo";
+    btn.setAttribute("aria-label", "Explícame cómo instalarlo y configurarlo");
+    btn.setAttribute("aria-expanded", "false");
+    btn.innerHTML = svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="7.6" r="0.6" fill="currentColor"/>');
+    $(".field-name", row).append(btn);
+    const panel = document.createElement("div");
+    panel.className = "howto";
+    panel.hidden = true;
+    row.append(panel);
+    btn.addEventListener("click", () => {
+      const open = panel.hidden;
+      panel.hidden = !open;
+      btn.setAttribute("aria-expanded", String(open));
+      if (open) void fillGuide(panel, current(s));
+    });
+    row.refreshGuide = () => { if (!panel.hidden) void fillGuide(panel, current(s)); };
+  }
+
+  async function fillGuide(panel, mode) {
+    panel.dataset.mode = mode;
+    let g;
+    try {
+      const r = await fetch(`/api/remote/guide?mode=${encodeURIComponent(mode)}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      g = await r.json();
+    } catch (e) {
+      panel.textContent = `No pude traer la guía (${e.message}).`;
+      return;
+    }
+    if (panel.dataset.mode !== mode) return; // cambió la selección mientras llegaba
+    const md = (t) => esc(t).replace(/`([^`]+)`/g, "<code>$1</code>");
+    panel.innerHTML = `<p class="howto-title"></p><p class="howto-sum"></p><ol></ol><p class="howto-docs">Más info: </p>`;
+    $(".howto-title", panel).textContent = g.title;
+    $(".howto-sum", panel).textContent = g.summary;
+    $("ol", panel).replaceChildren(...g.steps.map(([text, cmd]) => {
+      const li = document.createElement("li");
+      li.innerHTML = `<span>${md(text)}</span>`;
+      if (cmd) {
+        const line = document.createElement("span");
+        line.className = "cmd";
+        line.innerHTML = `<code></code><button class="icon-btn copy-cmd" type="button" data-tip="Copiar el comando" aria-label="Copiar el comando">${ICONS.copy}</button>`;
+        $("code", line).textContent = cmd;
+        $("button", line).addEventListener("click", async (e) => {
+          const b = e.currentTarget;
+          try { await navigator.clipboard.writeText(cmd); } catch { return; }
+          b.innerHTML = svg('<path d="m5 12.5 5 4.5 9-10"/>');
+          setTimeout(() => (b.innerHTML = ICONS.copy), 1200);
+        });
+        li.append(line);
+      }
+      return li;
+    }));
+    const docs = $(".howto-docs", panel);
+    g.docs.forEach(([label, url], i) => {
+      const a = document.createElement("a");
+      a.href = url;
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.textContent = label;
+      docs.append(...(i ? [" · ", a] : [a]));
+    });
+    docs.append(" · también en ", Object.assign(document.createElement("code"), { textContent: "casebook doctor --detalle" }));
   }
 
   // Etiquetas y ayuda que dependen del valor (modificado, reinicio pendiente, de fábrica).
@@ -193,6 +263,7 @@ const settingsView = (() => {
       ctl.replaceChildren(control(s, FIELDS[s.key] || {}));
     }
     paintField(row, s);
+    row.refreshGuide?.();
     renderSavebar();
   }
 

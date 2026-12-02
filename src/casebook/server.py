@@ -384,7 +384,7 @@ def _health_summary(health: list) -> str:
     from . import doctor
 
     worst: dict[str, object] = {}
-    rank = {doctor.OK: 0, doctor.WARN: 1, doctor.FAIL: 2}
+    rank = {doctor.OK: 0, doctor.INFO: 0, doctor.WARN: 1, doctor.FAIL: 2}
     for c in health:
         if c.name not in worst or rank[c.status] > rank[worst[c.name].status]:
             worst[c.name] = c

@@ -154,26 +154,31 @@ async def _run(args: list[str], timeout: float, stop_on: re.Pattern | None = Non
     except OSError as exc:
         return 127, str(exc)
     lines: list[str] = []
+    cut = False  # salió `stop_on`: el comando queda esperando al usuario y hay que cortarlo
 
     async def read() -> None:
+        nonlocal cut
         assert proc.stdout is not None
         async for raw in proc.stdout:
             lines.append(raw.decode(errors="replace"))
             if stop_on is not None and stop_on.search(lines[-1]):
+                cut = True
                 return
 
     try:
         await asyncio.wait_for(read(), timeout)
     except asyncio.TimeoutError:
+        cut = True
         lines.append(f"\nsin respuesta en {timeout:.0f} s")
-    if proc.returncode is None:
+    if not cut:
+        # La salida terminó: el proceso está saliendo.
         with contextlib.suppress(asyncio.TimeoutError):
-            await asyncio.wait_for(proc.wait(), 0.5 if stop_on is None else 0)
+            await asyncio.wait_for(proc.wait(), 5)
     if proc.returncode is None:
         with contextlib.suppress(ProcessLookupError):
             proc.kill()
         await proc.wait()
-        return proc.returncode if proc.returncode not in (None, 0) else -9, "".join(lines)
+        return -9, "".join(lines)
     return proc.returncode, "".join(lines)
 
 
@@ -424,3 +429,81 @@ class Remote:
         if task is not None:
             with contextlib.suppress(asyncio.TimeoutError, asyncio.CancelledError, Exception):
                 await asyncio.wait_for(task, STOP_TIMEOUT_S)
+
+
+# --- cómo instalar y configurar cada modo ---------------------------------------------------------------------
+# Una sola fuente para el botón ⓘ de Ajustes → Acceso remoto y para doctor. Cada paso es (texto, comando o None);
+# en el texto, `así` es código. Los pasos dependen del sistema operativo de esta máquina (la del visor).
+
+TS_DOCS = [("Instalar Tailscale", "https://tailscale.com/download"),
+           ("Tailscale Serve", "https://tailscale.com/kb/1312/serve")]
+CF_DOCS = [("Descargar cloudflared", "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/"
+            "downloads/")]
+CF_QUICK_DOCS = [("Quick tunnels", "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/"
+                  "do-more-with-tunnels/trycloudflare/")]
+CF_NAMED_DOCS = [("Túnel con nombre", "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/"
+                  "do-more-with-tunnels/local-management/create-local-tunnel/")]
+
+
+def _cloudflared_install() -> tuple[str, str | None]:
+    if sys.platform == "darwin":
+        return "Instala cloudflared con Homebrew.", "brew install cloudflared"
+    if sys.platform.startswith("linux"):
+        return ("Descarga el binario oficial a `~/.local/bin` (sin sudo; también hay paquetes en la página de "
+                "descargas).", "mkdir -p ~/.local/bin && curl -fsSLo ~/.local/bin/cloudflared "
+                "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 "
+                "&& chmod +x ~/.local/bin/cloudflared")
+    return "Descarga cloudflared desde la página de Cloudflare.", None
+
+
+def guide(mode: str) -> dict[str, Any]:
+    """Los pasos para dejar listo el modo `mode` en esta máquina."""
+    linux, mac = sys.platform.startswith("linux"), sys.platform == "darwin"
+    if mode == "tailscale":
+        steps: list[tuple[str, str | None]] = []
+        if linux:
+            steps += [("Instala Tailscale (su script detecta la distribución; pide tu contraseña de sudo).",
+                       "curl -fsSL https://tailscale.com/install.sh | sh"),
+                      ("Enciéndelo e inicia sesión (abre el link que imprime).", "sudo tailscale up"),
+                      ("Deja que tu usuario publique el visor sin sudo (una sola vez).",
+                       "sudo tailscale set --operator=$USER")]
+        elif mac:
+            steps += [("Instala la app de Tailscale (o desde la App Store) e inicia sesión desde el ícono de la "
+                       "barra de menú.", "brew install --cask tailscale")]
+        else:
+            steps += [("Instala Tailscale desde su página e inicia sesión.", None)]
+        steps += [("En el celular, instala la app de Tailscale (App Store o Google Play) y entra con la misma "
+                   "cuenta.", None),
+                  ("Pídele al agente «activa el remoto». La primera vez, Tailscale puede pedir habilitar HTTPS y Serve "
+                   "en tu tailnet: el visor te muestra el link para hacerlo.", None)]
+        return {"mode": mode, "title": "Tailscale: solo tus dispositivos, URL fija",
+                "summary": "Gratis para uso personal. El visor queda en https://<tu-pc>.<tailnet>.ts.net y solo lo "
+                           "abren tus equipos con Tailscale; sin límite de encendidos.",
+                "steps": steps, "docs": TS_DOCS}
+    if mode == "named":
+        return {"mode": mode, "title": "cloudflared con túnel con nombre: tu dominio",
+                "summary": "Necesitas un dominio administrado en Cloudflare (la cuenta es gratis). La URL es fija y "
+                           "entra cualquiera con el link.",
+                "steps": [_cloudflared_install(),
+                          ("Autoriza cloudflared con tu cuenta de Cloudflare (abre el navegador).",
+                           "cloudflared tunnel login"),
+                          ("Crea el túnel.", "cloudflared tunnel create casebook"),
+                          ("Apunta un subdominio al túnel.",
+                           "cloudflared tunnel route dns casebook casebook.tudominio.com"),
+                          ("Aquí abajo: Túnel con nombre = `casebook` y Dominio = `casebook.tudominio.com`. "
+                           "Guarda y pídele al agente «activa el remoto».", None)],
+                "docs": CF_DOCS + CF_NAMED_DOCS}
+    return {"mode": "quick", "title": "cloudflared quick tunnel: sin cuenta",
+            "summary": "Una URL *.trycloudflare.com nueva cada vez; entra cualquiera con el link. Cloudflare limita "
+                       "los pedidos seguidos (error 429): para uso diario conviene Tailscale.",
+            "steps": [_cloudflared_install(),
+                      ("Nada más: pídele al agente «activa el remoto».", None)],
+            "docs": CF_DOCS + CF_QUICK_DOCS}
+
+
+def guide_text(mode: str) -> str:
+    """La guía en texto plano, para doctor y la terminal: un paso por línea y dónde leer más."""
+    g = guide(mode)
+    lines = [f"    {i}) {text}" + (f"\n         {cmd}" if cmd else "") for i, (text, cmd) in enumerate(g["steps"], 1)]
+    lines += [f"    Más info: {url}" for _, url in g["docs"]]
+    return "\n".join(lines)

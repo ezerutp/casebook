@@ -214,22 +214,35 @@ def test_reencender_con_conexiones_en_time_wait(setup):
     run(go())
 
 
-def test_doctor_cloudflared(tmp_path):
+def doctor_remote(**kw):
     from casebook import doctor
 
-    def check(**kw):
-        steps = dict(doctor.prereq_steps(Config(**kw)))
-        if "cloudflared (visor remoto)" not in steps:
-            pytest.skip("sin ssh en esta máquina: doctor corta antes")
-        return steps["cloudflared (visor remoto)"]()
+    steps = dict(doctor.prereq_steps(Config(**kw)))
+    if "visor remoto (opcional)" not in steps:
+        pytest.skip("sin ssh en esta máquina: doctor corta antes")
+    (c,) = steps["visor remoto (opcional)"]()
+    return c
 
-    (c,) = check(remote_cloudflared=str(tmp_path / "no-existe"), remote_mode="quick")
-    assert c.status == doctor.OK and "solo hace falta para el visor remoto" in c.detail
-    (c,) = check(remote_cloudflared=str(tmp_path / "no-existe"), remote_mode="named", remote_tunnel="casebook")
-    assert c.status == doctor.FAIL and "casebook" in c.detail
+
+def test_doctor_cloudflared(tmp_path):
+    from casebook import doctor, live
+
+    c = doctor_remote(remote_cloudflared=str(tmp_path / "no-existe"), remote_mode="quick")
+    # Opcional: no es un problema, pero explica cómo dejarlo listo y dónde leer más.
+    assert c.status == doctor.INFO and "cloudflared no está instalado" in c.detail
+    assert "Ajustes › Acceso remoto" in c.detail and "developers.cloudflare.com" in c.detail
+    assert "Pasos" not in live.brief(c.detail)  # la línea corta de la terminal no trae los pasos
+    c = doctor_remote(remote_cloudflared=str(tmp_path / "no-existe"), remote_mode="named", remote_tunnel="casebook",
+                      remote_hostname="cb.acme.test")
+    assert c.status == doctor.INFO and "tunnel login" in c.detail
     fake = fake_cloudflared(tmp_path, "print('cloudflared version 2026.11.0')")
-    (c,) = check(remote_cloudflared=fake, remote_mode="quick")
+    c = doctor_remote(remote_cloudflared=fake, remote_mode="quick")
     assert c.status == doctor.OK and "2026.11.0" in c.detail
+    broken = fake_cloudflared(tmp_path, "print('cloudflared version 2026.11.0') if sys.argv[1:] == ['--version'] "
+                                        "else sys.exit('no credentials')")
+    c = doctor_remote(remote_cloudflared=broken, remote_mode="named", remote_tunnel="casebook",
+                      remote_hostname="cb.acme.test")
+    assert c.status == doctor.WARN and "no credentials" in c.detail  # lo configuraste y no anda: aviso
 
 
 def test_el_stream_empieza_con_hello(setup):
@@ -373,16 +386,21 @@ def test_tailscale_no_instalado(setup, tmp_path):
 def test_doctor_tailscale(tmp_path):
     from casebook import doctor
 
-    def check(**kw):
-        steps = dict(doctor.prereq_steps(Config(**kw)))
-        if "tailscale (visor remoto)" not in steps:
-            pytest.skip("sin ssh en esta máquina: doctor corta antes")
-        return steps["tailscale (visor remoto)"]()
-
-    (c,) = check(remote_tailscale=str(tmp_path / "no-existe"))
-    assert c.status == doctor.WARN and "por defecto" in c.detail
-    (c,) = check(remote_tailscale=str(tmp_path / "no-existe"), remote_mode="quick")
-    assert c.status == doctor.OK
+    c = doctor_remote(remote_tailscale=str(tmp_path / "no-existe"))
+    assert c.status == doctor.INFO and "Tailscale no está instalado" in c.detail
+    assert "tailscale.com/download" in c.detail and "tailscale up" in c.detail and "--operator" in c.detail
+    exe, _ = fake_tailscale(tmp_path, state="NeedsLogin")
+    c = doctor_remote(remote_tailscale=exe)
+    assert c.status == doctor.INFO and "NeedsLogin" in c.detail
     exe, _ = fake_tailscale(tmp_path)
-    (c,) = check(remote_tailscale=exe)
+    c = doctor_remote(remote_tailscale=exe)
     assert c.status == doctor.OK and "https://mi-pc.tail1234.ts.net" in c.detail
+
+
+def test_guia_por_modo(setup):
+    app, _, _ = setup()
+    client = TestClient(app)
+    for mode, needle in (("tailscale", "tailscale"), ("quick", "cloudflared"), ("named", "tunnel create")):
+        g = client.get(f"/api/remote/guide?mode={mode}").json()
+        assert g["mode"] == mode and g["steps"] and g["docs"]
+        assert any(needle in (text + (cmd or "")) for text, cmd in g["steps"])
