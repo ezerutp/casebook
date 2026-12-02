@@ -300,7 +300,7 @@ elif args[:2] == ["serve", "--bg"]:
         print("Access denied: serve config denied", file=sys.stderr); sys.exit(1)
     else:
         print("Available within your tailnet:\\n\\nhttps://mi-pc.tail1234.ts.net/\\n|-- proxy " + args[-1])
-elif args[:2] == ["serve", "--https=443"] and args[-1] == "off":
+elif args[:1] == ["serve"] and args[1].startswith("--https=") and args[-1] == "off":
     pass
 """)
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
@@ -317,9 +317,9 @@ def test_tailscale_enciende_y_apaga(setup, tmp_path):
 
     async def go():
         st = await remote.start(session_id=5)
-        assert st["active"] and st["mode"] == "tailscale" and st["url"] == "https://mi-pc.tail1234.ts.net"
-        assert st["link"].startswith("https://mi-pc.tail1234.ts.net/r/") and st["link"].endswith("?s=5")
-        assert f"serve --bg --yes --https=443 http://127.0.0.1:{port}" in calls.read_text()
+        assert st["active"] and st["mode"] == "tailscale" and st["url"] == "https://mi-pc.tail1234.ts.net:8443"
+        assert st["link"].startswith("https://mi-pc.tail1234.ts.net:8443/r/") and st["link"].endswith("?s=5")
+        assert f"serve --bg --yes --https=8443 http://127.0.0.1:{port}" in calls.read_text()
         # La puerta con token es la misma; y sin X-Forwarded-Proto, aprobar desde el remoto pasa el chequeo de Origin.
         token = st["link"].split("/r/")[1].split("?")[0]
         host = "mi-pc.tail1234.ts.net"
@@ -331,7 +331,7 @@ def test_tailscale_enciende_y_apaga(setup, tmp_path):
                 "host": host, "origin": f"https://{host}", "x-casebook-viewer": "1", "cookie": f"{COOKIE}={value}"})
             assert r.status_code != 403, r.text
         await remote.stop()
-        assert calls.read_text().strip().endswith("serve --https=443 off")
+        assert calls.read_text().strip().endswith("serve --https=8443 off")
         assert not remote.status()["active"]
         # Encender de nuevo no tiene límite: otro serve, otro token.
         again = await remote.start()
@@ -358,7 +358,7 @@ def test_tailscale_serve_sin_habilitar(setup, tmp_path):
     with pytest.raises(RemoteError, match=r"no está habilitado.*https://login\.tailscale\.com/f/serve\?node=abc"):
         run(remote.start())
     assert time.monotonic() - started < 10
-    assert calls.read_text().strip().endswith("serve --https=443 off")  # no queda nada a medias
+    assert calls.read_text().strip().endswith("serve --https=8443 off")  # no queda nada a medias
 
 
 def test_tailscale_sin_permiso(setup, tmp_path):
@@ -369,7 +369,7 @@ def test_tailscale_sin_permiso(setup, tmp_path):
 
 
 def test_tailscale_no_pisa_otro_serve(setup, tmp_path):
-    served = {"Web": {"mi-pc.tail1234.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}}
+    served = {"Web": {"mi-pc.tail1234.ts.net:8443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}}
     exe, calls = fake_tailscale(tmp_path, served=served)
     app, remote, _ = setup(remote_mode="tailscale", remote_tailscale=exe)
     with pytest.raises(RemoteError, match="ya sirve otra cosa"):
@@ -404,3 +404,30 @@ def test_guia_por_modo(setup):
         g = client.get(f"/api/remote/guide?mode={mode}").json()
         assert g["mode"] == mode and g["steps"] and g["docs"]
         assert any(needle in (text + (cmd or "")) for text, cmd in g["steps"])
+
+
+def test_tailscale_no_usa_el_443(setup, tmp_path):
+    """tailscaled toma el puerto en su IP: en el 443, un nginx local que escucha en todas las direcciones no arranca."""
+    exe, calls = fake_tailscale(tmp_path)
+    app, remote, _ = setup(remote_mode="tailscale", remote_tailscale=exe)
+
+    async def go():
+        await remote.start()
+        await remote.stop()
+
+    run(go())
+    assert "--https=443" not in calls.read_text()
+
+
+def test_limpia_el_serve_que_quedo(setup, tmp_path):
+    """Al arrancar el visor se quita el serve viejo que apunta a nuestra puerta (también el del 443 de la 0.10.0),
+    y nada más."""
+    app, remote, port = setup(remote_mode="tailscale")
+    ours = {"Handlers": {"/": {"Proxy": f"http://127.0.0.1:{port}"}}}
+    served = {"Web": {"mi-pc.tail1234.ts.net:443": ours, "mi-pc.tail1234.ts.net:8443": ours,
+                      "mi-pc.tail1234.ts.net:10000": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}}
+    exe, calls = fake_tailscale(tmp_path, served=served)
+    remote.cfg.remote_tailscale = exe
+    run(remote.clear_stale())
+    text = calls.read_text()
+    assert "serve --https=443 off" in text and "serve --https=8443 off" in text and "10000" not in text

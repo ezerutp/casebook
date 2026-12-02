@@ -776,6 +776,13 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
     return app
 
 
+async def _clear_stale(remote) -> None:
+    try:
+        await remote.clear_stale()
+    except Exception:  # opcional: si falla, el visor sigue igual
+        logging.getLogger("casebook").exception("no pude revisar el tailscale serve viejo")
+
+
 class ViewerServer(uvicorn.Server):
     """uvicorn.Server que avisa al visor antes de apagarse y corre el vigilante de Slack mientras sirve.
 
@@ -788,6 +795,8 @@ class ViewerServer(uvicorn.Server):
 
     async def startup(self, sockets=None) -> None:
         await super().startup(sockets)
+        if self.started and getattr(self.config.app.state, "remote", None) is not None:
+            self._stale = asyncio.create_task(_clear_stale(self.config.app.state.remote))
         if self.started:
             # La vigilancia de Slack es opcional: si falla al arrancar, el visor sigue funcionando sin ella.
             try:

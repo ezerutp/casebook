@@ -40,6 +40,9 @@ START_TIMEOUT_S = 40.0
 # Tailscale Serve: el link que pide habilitarlo en la tailnet, y los permisos de un usuario que no es operador.
 TS_ENABLE_URL = re.compile(r"https://login\.tailscale\.com/\S+")
 TS_DENIED = re.compile(r"access denied|permission denied|operator", re.I)
+# Tailscale Serve publica en este puerto HTTPS de la IP de Tailscale. No el 443: tailscaled lo toma en su IP y un
+# servidor local que escucha en el 443 de todas las direcciones (nginx, por ejemplo) ya no puede arrancar.
+TS_PORT = 8443
 SERVER_START_TIMEOUT_S = 5.0
 STOP_TIMEOUT_S = 5.0
 LOG_LINES = 30
@@ -319,7 +322,7 @@ class Remote:
 
     async def _tailscale_on(self, exe: str, port: int) -> str:
         """Tailscale Serve publica la puerta remota en https://<máquina>.<tailnet>.ts.net, solo para tu tailnet.
-        No queda un proceso nuestro: lo sirve tailscaled hasta que se apaga con `serve --https=443 off`."""
+        No queda un proceso nuestro: lo sirve tailscaled hasta que se apaga con `serve --https=8443 off`."""
         code, out = await _run([exe, "status", "--json"], 15)
         try:
             st = json.loads(out) if code == 0 else {}
@@ -335,12 +338,12 @@ class Remote:
         target = f"http://127.0.0.1:{port}"
         code, out = await _run([exe, "serve", "status", "--json"], 15)
         with contextlib.suppress(ValueError, AttributeError):
-            served = (json.loads(out or "{}").get("Web") or {}).get(f"{host}:443", {}).get("Handlers", {})
+            served = (json.loads(out or "{}").get("Web") or {}).get(f"{host}:{TS_PORT}", {}).get("Handlers", {})
             other = {path: h.get("Proxy") for path, h in served.items() if h.get("Proxy") != target}
             if other:
-                raise RemoteError(f"https://{host} ya sirve otra cosa ({other}): `tailscale serve status`")
+                raise RemoteError(f"https://{host}:{TS_PORT} ya sirve otra cosa ({other}): `tailscale serve status`")
         self._ts_exe = exe
-        code, out = await _run([exe, "serve", "--bg", "--yes", "--https=443", target], START_TIMEOUT_S,
+        code, out = await _run([exe, "serve", "--bg", "--yes", f"--https={TS_PORT}", target], START_TIMEOUT_S,
                                stop_on=TS_ENABLE_URL)
         if (m := TS_ENABLE_URL.search(out)) and code != 0:
             raise RemoteError(f"Tailscale Serve no está habilitado en tu tailnet: actívalo en {m.group(0)} "
@@ -351,7 +354,31 @@ class Remote:
                 raise RemoteError(f"Tailscale no deja a tu usuario publicar ({last}): corre una vez "
                                   "`sudo tailscale set --operator=$USER`")
             raise RemoteError(f"`tailscale serve` falló (código {code}): {last}")
-        return f"https://{host}"
+        return f"https://{host}:{TS_PORT}"
+
+    async def clear_stale(self) -> None:
+        """Quita el `tailscale serve` que quedó de un remoto que no se apagó (el visor murió, la máquina se reinició):
+        tailscaled lo guarda entre reinicios. Solo el que apunta a nuestra puerta; también el del 443, que usaba
+        la 0.10.0 y no deja arrancar a un nginx local."""
+        if self.active:
+            return
+        exe = shutil.which(self.cfg.remote_tailscale)
+        if not exe:
+            return
+        code, out = await _run([exe, "serve", "status", "--json"], 15)
+        if code != 0:
+            return
+        try:
+            web = (json.loads(out or "{}") or {}).get("Web") or {}
+        except (ValueError, AttributeError):
+            return
+        target = f"http://127.0.0.1:{self.cfg.remote_port}"
+        for hostport, conf in web.items():
+            port = hostport.rsplit(":", 1)[-1]
+            ours = any((h or {}).get("Proxy") == target for h in ((conf or {}).get("Handlers") or {}).values())
+            if ours and port in (str(TS_PORT), "443"):
+                code, out = await _run([exe, "serve", f"--https={port}", "off"], STOP_TIMEOUT_S * 2)
+                log.warning("tailscale serve viejo en el %s: %s", port, "apagado" if code == 0 else out.strip()[-200:])
 
     async def _drain(self, proc: asyncio.subprocess.Process, mode: str, ready: asyncio.Future) -> None:
         """Lee la salida de cloudflared: la URL (o el aviso de conexión) y lo último, para explicar un fallo.
@@ -406,7 +433,7 @@ class Remote:
         self.url = self.mode = self.since = None
         ts, self._ts_exe = self._ts_exe, None
         if ts:
-            code, out = await _run([ts, "serve", "--https=443", "off"], STOP_TIMEOUT_S * 2)
+            code, out = await _run([ts, "serve", f"--https={TS_PORT}", "off"], STOP_TIMEOUT_S * 2)
             if code != 0:
                 log.warning("no pude apagar tailscale serve (código %s): %s", code, out.strip()[-300:])
         proc, self._proc = self._proc, None
@@ -477,7 +504,7 @@ def guide(mode: str) -> dict[str, Any]:
                   ("Pídele al agente «activa el remoto». La primera vez, Tailscale puede pedir habilitar HTTPS y Serve "
                    "en tu tailnet: el visor te muestra el link para hacerlo.", None)]
         return {"mode": mode, "title": "Tailscale: solo tus dispositivos, URL fija",
-                "summary": "Gratis para uso personal. El visor queda en https://<tu-pc>.<tailnet>.ts.net y solo lo "
+                "summary": "Gratis para uso personal. El visor queda en https://<tu-pc>.<tailnet>.ts.net:8443 y solo lo "
                            "abren tus equipos con Tailscale; sin límite de encendidos.",
                 "steps": steps, "docs": TS_DOCS}
     if mode == "named":
