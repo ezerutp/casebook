@@ -1,18 +1,29 @@
-// Visor sin build: sesiones a la izquierda, timeline de la sesión elegida con su resumen, actualizado por SSE.
+// Visor sin build («Consola»): casos como pestañas arriba, la lista de consultas de la sesión elegida a la izquierda
+// y la consulta elegida en el inspector de la derecha, actualizado por SSE. ⌘K abre la paleta (casos, búsqueda y
+// comandos); la barra de estado de abajo junta conexiones, Slack y «seguir activa».
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
-// Tema elegido en Ajustes (solo este navegador). Sin elección, sigue al sistema.
+// Tema elegido en Ajustes (solo este navegador). Sin elección, oscuro: el de la Consola. «Sistema» sigue al modo
+// claro u oscuro del sistema operativo.
 const THEME_KEY = "casebook-theme";
+const THEME_COLORS = { light: "#f6f6f7", dark: "#0a0a0b" };
 function applyTheme(theme) {
-  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  const forced = theme === "light" || theme === "dark";
+  if (forced) document.documentElement.dataset.theme = theme;
   else delete document.documentElement.dataset.theme;
+  // La barra del sistema en el teléfono: el color del tema elegido, o el de cada modo si sigue al sistema.
+  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+    const mode = /dark/.test(meta.media) ? "dark" : "light";
+    meta.content = THEME_COLORS[forced ? theme : mode];
+  });
 }
 function storedTheme() {
   try {
-    return localStorage.getItem(THEME_KEY) || "system";
+    const theme = localStorage.getItem(THEME_KEY);
+    return ["system", "light", "dark"].includes(theme) ? theme : "dark";
   } catch {
-    return "system";
+    return "dark";
   }
 }
 applyTheme(storedTheme());
@@ -79,11 +90,13 @@ const state = {
   pinned: new Set(),  // consultas fijadas en el visor
   manual: [],         // consultas del ingeniero, en orden
   focusNext: null,    // la consulta manual recién lanzada: se enfoca al llegar su tarjeta
+  selected: null,     // clave de la tarjeta que muestra el inspector, o SUMMARY para el resumen de la sesión
 };
+const SUMMARY = "resumen";
 
-const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-const hourFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" });
+const hourFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const dayFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
 
 // "hace 3 min", "ayer 17:05", "10 oct"
@@ -116,6 +129,15 @@ function fillIcons(root = document) {
 
 async function loadSessions() {
   state.sessions = await fetch("/api/sessions").then((r) => r.json());
+  // Las pestañas de sesiones que ya no existen (se borraron) se van. Solo con la lista real: en la demo de la guía
+  // la lista es otra y las pestañas de verdad tienen que volver intactas.
+  if (typeof onboarding === "undefined" || !onboarding.demo) {
+    const known = new Set(state.sessions.map((s) => s.id));
+    if (state.tabs.some((id) => !known.has(id))) {
+      state.tabs = state.tabs.filter((id) => known.has(id));
+      saveTabs();
+    }
+  }
   renderSessions();
 }
 
@@ -186,6 +208,8 @@ const SESSIONS_PER_PAGE = 20;
 
 function renderSessions() {
   $("#session-count").textContent = state.sessions.length || "";
+  renderTabs();
+  if (typeof renderMobileCases === "function") renderMobileCases();
   renderSessionFilters();
   const nav = $("#sessions");
   // Mismo orden que /api/sessions, también al recibir actividad por SSE.
@@ -267,15 +291,31 @@ function cardKeyFromHash() {
   return m ? m[1] : null;
 }
 
+// La tarjeta de una clave: un borrador se agrupa bajo la clave de su primera versión.
+function cardEl(key) {
+  if (!key) return null;
+  const grouped = [...state.drafts.values()].find((d) => d.versions.some((v) => `e${v.id}` === key));
+  return grouped?.el || document.querySelector(`#cards > [data-key="${CSS.escape(key)}"]`)
+    || (cardModal.open ? $(`.modal-body > [data-key="${CSS.escape(key)}"]`, cardModal) : null);
+}
+
 function focusCard(key) {
   if (!key) return;
-  const grouped = [...state.drafts.values()].find((d) => d.versions.some((v) => `e${v.id}` === key));
-  const el = grouped?.el || document.querySelector(`#timeline [data-key="${CSS.escape(key)}"]`);
+  if (key === SUMMARY) return selectCard(SUMMARY);
+  const el = cardEl(key);
   if (!el) return;
-  if (el.hidden) setKindFilter("all");
-  el.scrollIntoView({ block: "center" });
-  el.classList.add("highlight");
-  setTimeout(() => el.classList.remove("highlight"), 2500);
+  const row = rows.get(el);
+  if (row?.hidden) {
+    const search = $("#session-head .card-search");
+    if (search) search.value = "";
+    state.filter.text = "";
+    setKindFilter("all");
+  }
+  selectCard(el.dataset.key);
+  if (!row) return;
+  row.scrollIntoView({ block: "nearest" });
+  row.classList.add("highlight");
+  setTimeout(() => row.classList.remove("highlight"), 2500);
 }
 
 // Los query_id que Claude cita en una nota se muestran como una pill (servicio, tool y hash corto) que abre la
@@ -388,6 +428,7 @@ const runCard = (() => {
     $(".run-fold", el).addEventListener("click", () => fold(!el.classList.contains("folded"), true));
     $(".run-toggle", el).addEventListener("click", () => fold(!el.classList.contains("folded"), true));
     run = current.run = { el, fold, start: Date.parse(ev.ts), last: Date.parse(ev.ts), steps: 0, done: false };
+    el.dataset.at = timeFmt.format(new Date(ev.ts));
     fold(prefersFolded(), false);
     now("Leyendo el pedido", true);
     // Al repasar el historial, el reloj de ahora no dice nada de una corrida vieja: sin esto, toda tarjeta de más de
@@ -436,6 +477,7 @@ const runCard = (() => {
     $(".run-toggle", run.el).hidden = !run.steps;
     $(".run-fold", run.el).hidden = !run.steps;
     run.fold(true, false); // terminado, queda plegado: lo que importa ahora es la conclusión
+    syncRow(rows.get(run.el));
   }
 
   function toggleLabel(r) {
@@ -461,6 +503,9 @@ const runCard = (() => {
     },
     reset() {
       run = null;
+    },
+    current() {
+      return run?.el || null;
     },
     // Mientras corre, la tarjeta queda primera aunque lleguen consultas: es lo que se mira.
     pinned() {
@@ -621,25 +666,17 @@ function linkQueryIds(el, text) {
 }
 
 // El modal muestra la tarjeta misma (no una copia): sigue recibiendo eventos en vivo y sus tablas conservan
-// filtros y orden. Una copia inerte conserva el aspecto del timeline hasta cerrar.
+// filtros y orden. Sirve para ver la consulta que cita una nota sin dejar la nota del inspector.
 const cardModal = $("#card-modal");
-let modalSlot = null;
+let modalHome = null;
 
 function openCardModal(id) {
   const card = state.cards.get(id);
   if (!card) return;
   if (cardModal.open) closeCardModal();
-  modalSlot = card.el.cloneNode(true);
-  modalSlot.classList.add("modal-slot");
-  modalSlot.inert = true;
-  modalSlot.setAttribute("aria-hidden", "true");
-  modalSlot.removeAttribute("id");
-  modalSlot.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
-  // Mismo alto que la tarjeta para que el timeline de atrás no se mueva.
-  modalSlot.style.height = `${card.el.offsetHeight}px`;
-  modalSlot.hidden = card.el.hidden;
-  card.el.replaceWith(modalSlot);
-  card.el.hidden = false;
+  if (state.selected === id) return focusCard(id);
+  modalHome = document.createComment("tarjeta en el modal");
+  card.el.replaceWith(modalHome);
   $(".modal-body", cardModal).replaceChildren(card.el);
   cardModal.dataset.key = id;
   cardModal.showModal();
@@ -647,10 +684,9 @@ function openCardModal(id) {
 
 function closeCardModal() {
   const el = $(".modal-body > .card", cardModal);
-  if (el && modalSlot) modalSlot.replaceWith(el);
-  modalSlot = null;
+  if (el && modalHome) modalHome.replaceWith(el);
+  modalHome = null;
   if (cardModal.open) cardModal.close();
-  applyFilters();
 }
 
 cardModal.addEventListener("close", closeCardModal);
@@ -711,51 +747,63 @@ function resetSessionState() {
   state.pinned = new Set();
   state.manual = [];
   state.focusNext = null;
+  state.selected = null;
   runCard.reset();
 }
 
 async function openSession(id) {
   if (cardModal.open) cardModal.close();
   state.current = id;
+  syncTitle();
   resetSessionState();
   threadCheck.reset();
   $("#timeline").replaceChildren();
-  renderMine();
+  $("#cards").replaceChildren();
+  if (id != null) openTab(id);
   renderSessions();
   renderSummary();
+  showInspector();
 
   const session = state.sessions.find((s) => s.id === id);
   const head = $("#session-head");
+  $("#list-scroll").hidden = !session;
   if (!session) {
-    head.innerHTML = `<p class="empty">Todavía no hay sesiones. Pídele a Claude que investigue un caso, por ejemplo: «Investiga <span class="card-example"></span>». Aquí verás las consultas y los hallazgos.</p>`;
-    $(".card-example", head).textContent = state.meta.card_example || "CASO-1234";
+    head.innerHTML = state.sessions.length
+      ? `<p class="empty">No hay ningún caso abierto. Abre uno con <kbd>⌘K</kbd> o con el <b>+</b> de las pestañas.</p>`
+      : `<p class="empty">Todavía no hay sesiones. Pídele a Claude que investigue un caso, por ejemplo: «Investiga <span class="card-example"></span>». Aquí verás las consultas y los hallazgos.</p>`;
+    $(".card-example", head)?.replaceChildren(state.meta.card_example || "CASO-1234");
     $("#filtered-empty").hidden = true;
+    renderConclusion();
     return;
   }
   head.innerHTML = `<div class="head-row">
-      <div class="titles"><h2><span class="session-id" tabindex="0"></span><span class="title"></span><span class="badge running" hidden></span></h2><p></p></div>
+      <h2><span class="title"></span><span class="badge running" hidden></span></h2>
+      <span class="grow"></span>
+      <button class="head-stats link-plain" data-tip-place="bottom"></button>
+    </div>
+    <div class="head-sub">
+      <p class="sub"></p>
+      <span class="grow"></span>
+      <div class="loop-control"></div>
       <div class="session-actions">
-        <a class="btn open-card" target="_blank" rel="noopener" hidden><span class="btn-icon" data-icon="external"></span>Abrir card</a>
-        <button class="new-query" data-tip="Correr una consulta tuya en esta sesión (el agente la ve)"><span class="btn-icon" data-icon="plus"></span><span>Consulta</span></button>
-        <button class="copy-md"><span class="btn-icon" data-icon="copy"></span><span>Copiar Markdown</span></button>
-        <a class="btn" href="/api/sessions/${id}/export.md?download=true"><span class="btn-icon" data-icon="download"></span>Descargar .md</a>
+        <button class="icon-btn show-summary" aria-label="Resumen de la sesión" data-tip="Resumen: gastos, conclusiones, borrador y fuentes"><span class="btn-icon" data-icon="health"></span></button>
+        <button class="icon-btn new-query" aria-label="Nueva consulta" data-tip="Correr una consulta tuya en esta sesión (el agente la ve)"><span class="btn-icon" data-icon="plus"></span></button>
+        <a class="icon-btn open-card" target="_blank" rel="noopener" hidden aria-label="Abrir card" data-tip="Abrir la card"><span class="btn-icon" data-icon="external"></span></a>
+        <button class="icon-btn copy-md" aria-label="Copiar Markdown" data-tip="Copiar la investigación en Markdown"><span class="btn-icon" data-icon="copy"></span><span class="sr-only">Copiar Markdown</span></button>
+        <a class="icon-btn" href="/api/sessions/${id}/export.md?download=true" aria-label="Descargar .md" data-tip="Descargar la investigación (.md)"><span class="btn-icon" data-icon="download"></span></a>
+        <span class="session-id" tabindex="0"></span>
       </div>
     </div>
-    <div class="stats" aria-label="Llamadas por servicio"></div>
-    <div class="filter-row"><div class="filter-main"><div class="card-filters" role="group" aria-label="Filtrar tarjetas"></div><div class="loop-control"></div></div><div class="filter-search"></div></div>`;
+    <div class="filter-row"><div class="card-filters" role="group" aria-label="Filtrar la lista"></div><div class="filter-search"></div></div>`;
   fillIcons(head);
   $(".new-query", head).addEventListener("click", () => window.manualEditor?.openNew());
+  $(".show-summary", head).addEventListener("click", () => selectCard(state.selected === SUMMARY ? null : SUMMARY));
+  $(".head-stats", head).addEventListener("click", () => selectCard(SUMMARY));
   $(".copy-md", head).addEventListener("click", async (e) => {
     const md = await fetch(`/api/sessions/${id}/export.md`).then((r) => r.text());
     await navigator.clipboard.writeText(md);
     flash(e.currentTarget, "Copiado");
   });
-  if (state.meta.jira_base_url && session.card) {
-    const link = $(".open-card", head);
-    link.href = state.meta.jira_base_url + encodeURIComponent(session.card);
-    link.hidden = false;
-  }
-  $(".title", head).textContent = session.name;
   renderFilters();
   renderHead();
 
@@ -763,13 +811,16 @@ async function openSession(id) {
   if (state.current !== id) return;
   events.forEach((ev) => applyEvent(ev, false));
   state.runs.forEach((_, root) => renderRuns(root));
-  renderMine();
   // Un análisis que sigue en curso va primero también al abrir la sesión, no solo con los eventos en vivo.
   const running = runCard.pinned();
-  if (running) $("#timeline").prepend(running);
+  if (running) $("#timeline").prepend(rows.get(running));
   renderHead();
   renderSummary();
-  focusCard(cardKeyFromHash());
+  applyFilters();
+  const key = cardKeyFromHash();
+  if (key && cardEl(key)) focusCard(key);
+  else if (key === SUMMARY) selectCard(SUMMARY);
+  else selectFirst();
   threadCheck.load(id);
 }
 
@@ -864,9 +915,16 @@ function currentSession() {
 function renderHead() {
   const head = $("#session-head");
   const session = currentSession();
-  if (!session || !$(".stats", head)) return;
+  if (!session || !$(".head-stats", head)) return;
 
-  $(".title", head).textContent = session.name;
+  // Título: la card (SUP-42) y debajo el nombre; sin card, el nombre y debajo cuándo se abrió.
+  const card = session.card && session.card !== session.name ? session.card : null;
+  $(".title", head).textContent = card || session.name;
+  syncTitle();
+  const opened = `abierta ${dateFmt.format(new Date(session.created_at))}`;
+  const last = state.lastTs ? ` · última actividad ${relTime(state.lastTs)}` : "";
+  $(".sub", head).textContent = card ? session.name : `${opened}${last}`;
+  $(".sub", head).dataset.tip = card ? `${opened}${last}` : "";
   // El número sirve para decirle al agente (en el chat) sobre qué sesión trabajar.
   const sid = $(".session-id", head);
   sid.textContent = `#${session.id}`;
@@ -878,12 +936,27 @@ function renderHead() {
   if (!jiraLink.hidden) jiraLink.href = state.meta.jira_base_url + encodeURIComponent(session.card);
   const running = Object.values(state.stats).reduce((n, st) => n + st.running, 0);
   const badge = $(".badge", head);
-  badge.hidden = !running;
-  badge.textContent = state.waiting ? "esperando aprobación" : `${running} en curso`;
+  badge.hidden = !running && state.current !== state.analyzingSession;
+  badge.textContent = state.waiting ? "esperando aprobación" : running ? "en curso" : "analizando";
+  badge.classList.toggle("waiting", !!state.waiting);
 
-  const card = session.card && session.card !== session.name ? `${session.card} · ` : "";
-  const last = state.lastTs ? ` · última actividad ${relTime(state.lastTs)}` : "";
-  $(".titles p", head).textContent = `${card}abierta ${dateFmt.format(new Date(session.created_at))}${last}`;
+  // «5 q · 18 s · 0 err»: lo de cada servicio (y el costo de CloudWatch) en el tooltip y en el resumen.
+  const total = Object.values(state.stats).reduce((n, st) => n + st.total, 0);
+  const bad = Object.values(state.stats).reduce((n, st) => n + st.error + st.rejected, 0);
+  const dur = state.lastTs ? shortDuration(session.created_at, state.lastTs) : "—";
+  const stats = $(".head-stats", head);
+  stats.innerHTML = `<span></span> · <span></span> · <span class="${bad ? "bad" : ""}"></span>`;
+  stats.children[0].textContent = `${total} q`;
+  stats.children[1].textContent = dur;
+  stats.children[2].textContent = `${bad} err`;
+  const lines = Object.entries(SERVICES).map(([svc, name]) => {
+    const st = state.stats[svc];
+    const cost = svc === "cw" && st.cost ? ` · $${st.cost.toFixed(4)}` : "";
+    const err = st.error + st.rejected ? ` · ${st.error + st.rejected} con error` : "";
+    return `${name}: ${st.total}${cost}${err}`;
+  });
+  stats.dataset.tip = `${lines.join("\n")}\nDuración: ${state.lastTs ? duration(session.created_at, state.lastTs) : "—"}\nClic: ver el resumen`;
+  stats.setAttribute("aria-label", `${total} consultas, ${bad} con error. Ver el resumen de la sesión`);
 
   const tiles = Object.entries(SERVICES).map(([svc, name]) => {
     const st = state.stats[svc];
@@ -891,16 +964,23 @@ function renderHead() {
     if (svc === "cw" && st.cost) parts.push(`$${st.cost.toFixed(4)}`);
     let value = esc(parts.join(" · "));
     if (st.running) value += ` · <span class="running">${st.running} en curso</span>`;
-    const bad = st.error + st.rejected;
-    if (bad) value += ` · <span class="bad">${bad} ${bad === 1 ? "error" : "errores"}</span>`;
+    const errors = st.error + st.rejected;
+    if (errors) value += ` · <span class="bad">${errors} ${errors === 1 ? "error" : "errores"}</span>`;
     return statTile(svc, name, value, !st.total);
   });
-  const dur = state.lastTs ? duration(session.created_at, state.lastTs) : "—";
-  tiles.push(statTile("clock", "Duración", esc(dur), false));
-  $(".stats", head).replaceChildren(...tiles);
+  tiles.push(statTile("clock", "Duración", esc(state.lastTs ? duration(session.created_at, state.lastTs) : "—"), false));
+  $("#sum-stats .stats").replaceChildren(...tiles);
   updateFilterCounts();
   renderLoop();
-  sizeHead();
+  renderTabs();
+}
+
+// «18 s», «4 min», «2 h»: la duración en la cabecera, corta.
+function shortDuration(fromTs, toTs) {
+  const s = Math.max(0, Math.round((new Date(toTs) - new Date(fromTs)) / 1000));
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
 }
 
 function renderLoop() {
@@ -958,36 +1038,7 @@ function renderLoop() {
   };
 }
 
-// When the filters and the Loop pill do not fit on one line (about 1440 px wide), service filters with an
-// icon drop their name: it stays for screen readers and as a tooltip. Measured, not a fixed breakpoint,
-// because counts and the pill's status change the widths.
-function fitFilterRow() {
-  const row = $("#session-head .filter-row");
-  const filters = $("#session-head .card-filters");
-  const loop = $("#session-head .loop-control");
-  if (!row || !filters) return;
-  const wraps = () => {
-    const chips = [...filters.children];
-    const top = chips[0]?.offsetTop ?? 0;
-    return chips.some((c) => c.offsetTop !== top) || (loop?.childElementCount && loop.offsetTop > filters.offsetTop + 4);
-  };
-  row.classList.remove("compact");
-  const compact = wraps();
-  row.classList.toggle("compact", compact);
-  filters.querySelectorAll(".chip-filter").forEach((b) => {
-    if (compact && b.querySelector(".svc-icon")) b.dataset.tip = b.dataset.label;
-    else delete b.dataset.tip;
-  });
-}
-
-let filterRowObserver = null;
-function watchFilterRow() {
-  const main = $("#session-head .filter-main");
-  if (!main) return;
-  filterRowObserver?.disconnect();
-  filterRowObserver = new ResizeObserver(() => fitFilterRow());
-  filterRowObserver.observe(main);
-}
+function fitFilterRow() {}
 
 function statTile(icon, label, valueHtml, idle) {
   const el = document.createElement("div");
@@ -998,28 +1049,29 @@ function statTile(icon, label, valueHtml, idle) {
   return el;
 }
 
+// Filtros de la lista, cortos como en la consola. Slack y errores aparecen solo si hay.
 const KINDS = [
-  { kind: "all", label: "Todo" },
-  { kind: "os", label: "OpenSearch", icon: "os" },
-  { kind: "cw", label: "CloudWatch", icon: "cw" },
-  { kind: "db", label: "MySQL", icon: "db" },
-  { kind: "slack", label: "Slack", icon: "slack" },
-  { kind: "note", label: "Notas", icon: "note" },
-  { kind: "err", label: "Errores", icon: "warn" },
-  { kind: "manual", label: "Tuyas", icon: "user" },
+  { kind: "all", label: "all", name: "Todo" },
+  { kind: "os", label: "os", name: "OpenSearch" },
+  { kind: "cw", label: "cw", name: "CloudWatch" },
+  { kind: "db", label: "db", name: "MySQL" },
+  { kind: "slack", label: "slack", name: "Slack", optional: true },
+  { kind: "note", label: "note", name: "Notas y borradores" },
+  { kind: "err", label: "err", name: "Con error o rechazadas", optional: true },
+  { kind: "manual", label: "mine", name: "Tuyas y fijadas" },
 ];
 
 function renderFilters() {
   const box = $("#session-head .card-filters");
   box.replaceChildren(
-    ...KINDS.map(({ kind, label, icon }) => {
+    ...KINDS.map(({ kind, label, name }) => {
       const b = document.createElement("button");
       b.className = `chip-filter svc-${kind}`;
       b.dataset.kind = kind;
+      b.dataset.tip = name;
       b.setAttribute("aria-pressed", String(state.filter.kind === kind));
-      b.innerHTML = `${icon ? `<span class="svc-icon" aria-hidden="true">${ICONS[icon]}</span>` : ""}<span class="chip-label"></span> <span class="count"></span>`;
-      b.dataset.label = label;
-      b.children[icon ? 1 : 0].textContent = label;
+      b.innerHTML = `<span class="chip-label"></span> <span class="count"></span>`;
+      b.firstChild.textContent = label;
       b.addEventListener("click", () => setKindFilter(state.filter.kind === kind ? "all" : kind));
       return b;
     })
@@ -1027,14 +1079,21 @@ function renderFilters() {
   const input = document.createElement("input");
   input.type = "search";
   input.className = "card-search";
-  input.placeholder = "Buscar en esta sesión";
-  input.setAttribute("aria-label", "Buscar en esta sesión");
+  input.placeholder = "/ filtrar";
+  input.setAttribute("aria-label", "Filtrar las consultas de esta sesión (atajo: /)");
   input.addEventListener("input", () => {
     state.filter.text = input.value.trim().toLowerCase();
     applyFilters();
   });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      input.value = "";
+      state.filter.text = "";
+      applyFilters();
+      input.blur();
+    }
+  });
   $("#session-head .filter-search").replaceChildren(input);
-  watchFilterRow();
   renderLoop();
   updateFilterCounts();
 }
@@ -1046,47 +1105,42 @@ function setKindFilter(kind) {
 }
 
 function updateFilterCounts() {
-  const cards = [...$("#timeline").children];
-  const count = (pred) => cards.filter(pred).length;
+  const list = [...$("#timeline").children];
+  const count = (pred) => list.filter(pred).length;
   const counts = {
-    all: cards.length,
+    all: list.length,
     os: count((c) => c.dataset.kind === "os"),
     cw: count((c) => c.dataset.kind === "cw"),
     db: count((c) => c.dataset.kind === "db"),
     slack: count((c) => c.dataset.kind === "slack"),
     note: count((c) => c.dataset.kind === "note"),
     err: count((c) => c.dataset.error === "1"),
-    manual: count((c) => c.dataset.origin === "manual"),
+    manual: count((c) => c.dataset.origin === "manual" || c.dataset.pinned === "1"),
   };
   document.querySelectorAll(".chip-filter").forEach((b) => {
     const n = counts[b.dataset.kind];
     $(".count", b).textContent = n;
-    b.disabled = !n && b.dataset.kind !== "all" && state.filter.kind !== b.dataset.kind;
+    const optional = KINDS.find((k) => k.kind === b.dataset.kind)?.optional;
+    b.hidden = optional && !n && state.filter.kind !== b.dataset.kind;
   });
-  fitFilterRow();  // a longer count can push the pill to a second line
 }
 
-function cardMatches(el) {
+// Se filtran las filas de la lista; el texto se busca en toda la tarjeta (resultado incluido).
+function cardMatches(row) {
   const { kind, text } = state.filter;
-  if (kind === "err" && el.dataset.error !== "1") return false;
+  if (kind === "err" && row.dataset.error !== "1") return false;
   // Tuyas: las manuales, las fijadas y, atenuadas, las originales de las que salieron (para comparar).
-  if (kind === "manual" && !(el.dataset.origin === "manual" || el.dataset.pinned === "1" || el.dataset.hasManual === "1")) return false;
-  if (!["all", "err", "manual"].includes(kind) && el.dataset.kind !== kind) return false;
-  return !text || el.textContent.toLowerCase().includes(text);
+  if (kind === "manual" && !(row.dataset.origin === "manual" || row.dataset.pinned === "1" || row.dataset.hasManual === "1")) return false;
+  if (!["all", "err", "manual"].includes(kind) && row.dataset.kind !== kind) return false;
+  return !text || (row.card || row).textContent.toLowerCase().includes(text);
 }
 
 function applyFilters() {
   $("#timeline").dataset.filter = state.filter.kind;
-  const cards = [...$("#timeline").children];
-  cards.forEach((el) => (el.hidden = !cardMatches(el)));
-  $("#filtered-empty").hidden = !cards.length || cards.some((el) => !el.hidden);
+  const list = [...$("#timeline").children];
+  list.forEach((row) => (row.hidden = !cardMatches(row)));
+  $("#filtered-empty").hidden = !list.length || list.some((row) => !row.hidden);
 }
-
-// La columna de resumen queda pegada debajo de la cabecera fija.
-function sizeHead() {
-  document.documentElement.style.setProperty("--head-h", `${$("#session-head").offsetHeight + 16}px`);
-}
-new ResizeObserver(sizeHead).observe($("#session-head"));
 
 // --- resumen ---------------------------------------------------------------------------------------------
 
@@ -1158,13 +1212,47 @@ function renderSummary() {
       return li;
     })
   );
-  syncSummary();
+  renderConclusion();
 }
 
-// La columna derecha aparece si tiene algún panel visible (el del hilo de Slack puede ser el único).
-function syncSummary() {
-  $("#summary").hidden = [...$("#summary").children].every((panel) => panel.hidden);
+// El resumen se ve en el inspector cuando se elige (botón de la cabecera); los paneles se muestran si tienen algo.
+function syncSummary() {}
+
+// Al pie de la lista, fija: la conclusión de la sesión. Es la nota más nueva de session_finish («Conclusión…») o el
+// borrador más nuevo, el que sea más reciente; si no hay ninguno, la última nota.
+function conclusionNow() {
+  const FINISH = /^Conclusi[oó]n( provisional)?[ \t]*\n/;
+  const finals = state.notes.filter((n) => FINISH.test(n.text));
+  const last = (list) => list.at(-1) || null;
+  const fin = last(finals);
+  const draft = state.draft;
+  const keyId = (k) => Number(String(k).replace(/^e/, "")) || 0;
+  if (fin && (!draft || keyId(fin.key) > (draft.versions.at(-1)?.id || 0))) {
+    const provisional = FINISH.exec(fin.text)[1] != null;
+    return { key: fin.key, kind: provisional ? "provisional" : "final", text: fin.text.replace(FINISH, "").trim() };
+  }
+  if (draft) return { key: draft.key, kind: `borrador para ${draft.card}`, text: draft.text };
+  const note = last(state.notes);
+  return note ? { key: note.key, kind: "última nota", text: note.text } : null;
 }
+
+function renderConclusion() {
+  const box = $("#conclusion");
+  const c = state.current == null ? null : conclusionNow();
+  box.hidden = !c;
+  if (!c) return;
+  box.dataset.key = c.key;
+  box.dataset.kind = c.kind === "provisional" || c.kind === "final" ? c.kind : "other";
+  $(".conc-kind", box).textContent = c.kind;
+  $(".conc-text", box).textContent = c.text;
+  box.conclusion = c.text;
+}
+
+$("#conclusion .conc-label").addEventListener("click", () => focusCard($("#conclusion").dataset.key));
+$("#conclusion .conc-text").addEventListener("click", () => focusCard($("#conclusion").dataset.key));
+document.querySelectorAll("#conclusion .conc-copy").forEach((button) =>
+  button.addEventListener("click", (e) => $("#conclusion").conclusion && copyDraft(e.currentTarget, $("#conclusion").conclusion))
+);
 
 // El borrador está en markdown: Jira y Slack lo necesitan con formato (HTML) para no mostrar los ** literales.
 async function copyDraft(button, text) {
@@ -1181,7 +1269,12 @@ $("#sum-draft .see-draft").addEventListener("click", () => state.draft && focusC
 
 function applyEvent(ev, live = true) {
   if (ev.session_id !== state.current || ev.id <= state.lastEventId) return;
-  const add = (el) => prepend(el, live);
+  const touched = new Set();
+  const add = (el) => {
+    el.dataset.at ||= timeFmt.format(new Date(ev.ts));
+    prepend(el, live);
+    touched.add(el);
+  };
   state.lastEventId = ev.id;
   state.lastTs = ev.ts;
   const p = ev.payload;
@@ -1208,6 +1301,7 @@ function applyEvent(ev, live = true) {
     }
     case "slack.progress":
       runCard.apply(ev, p, live);
+      if (runCard.current()) touched.add(runCard.current());
       break;
     case "slack": {
       const el = slackCard(ev, p);
@@ -1269,6 +1363,7 @@ function applyEvent(ev, live = true) {
       }
       draft.versions.push(ev);
       draft.text = p.text;
+      touched.add(draft.el);
       $("time", draft.el).textContent = timeFmt.format(new Date(ev.ts));
       $(".note-text", draft.el).textContent = p.text;
       const history = $(".draft-history", draft.el);
@@ -1283,9 +1378,9 @@ function applyEvent(ev, live = true) {
     case "query.started": {
       const el = queryCard(ev, p);
       $(".query-text", el).textContent = p.query || "";
+      $(".query-box", el).hidden = !p.query;
       $(".params pre", el).textContent = JSON.stringify(p.params, null, 2);
       setStatus(el, "running", "corriendo");
-      wireResult(el);
       if (p.cancellable) {
         const btn = $(".cancel", el);
         btn.hidden = false;
@@ -1338,6 +1433,7 @@ function applyEvent(ev, live = true) {
     case "query.rejected": {
       const el = queryCard(ev, p);
       $(".query-text", el).textContent = p.params?.sql || p.params?.query || "";
+      $(".query-box", el).hidden = !$(".query-text", el).textContent;
       $(".params pre", el).textContent = JSON.stringify(p.params, null, 2);
       setStatus(el, "rejected", "rechazada");
       $(".meta", el).textContent = "bloqueada antes de ejecutarse";
@@ -1359,7 +1455,6 @@ function applyEvent(ev, live = true) {
       else state.pinned.delete(ev.query_id);
       const card = state.cards.get(ev.query_id);
       if (card) paintPin(card);
-      if (live) renderMine();
       break;
     }
     case "query.cancel_requested": {
@@ -1376,6 +1471,7 @@ function applyEvent(ev, live = true) {
       $(".cancel", card.el).hidden = true;
       bump(card.svc, { running: -1, cost: Number(p.meta?.cost_usd || 0) });
       setStatus(card.el, "ok", "ok");
+      card.ms = p.duration_ms;
       $(".meta", card.el).textContent = metaText(p);
       renderKnowledgeLinks(card.el, p.knowledge);
       card.data = p.result;
@@ -1390,6 +1486,7 @@ function applyEvent(ev, live = true) {
       $(".cancel", card.el).hidden = true;
       bump(card.svc, { running: -1, error: 1 });
       setStatus(card.el, "failed", "error");
+      card.ms = p.duration_ms;
       $(".meta", card.el).textContent = `${p.duration_ms} ms`;
       card.el.dataset.error = "1";
       const err = $(".error", card.el);
@@ -1404,7 +1501,11 @@ function applyEvent(ev, live = true) {
   }
 
   const emailCard = state.cards.get(ev.query_id);
-  if (emailCard) refreshEmailVisibility(emailCard.el);
+  if (emailCard) {
+    refreshEmailVisibility(emailCard.el);
+    touched.add(emailCard.el);
+  }
+  touched.forEach((el) => syncRow(rows.get(el)));
 
   if (live) {
     renderHead();
@@ -1453,7 +1554,7 @@ function setupRuns(card, qid, p) {
     btn.hidden = !can || (btn.dataset.window === "shift" && p.tool !== "cw_query");
     btn.addEventListener("click", () => repeatQuery(qid, btn.dataset.window, btn));
   });
-  if (p.tool === "cw_query") $(".repeat[data-window='same'] span:last-child", el).textContent = "Repetir misma ventana";
+  if (p.tool === "cw_query") $(".repeat[data-window='same']", el).dataset.tip = "Re-ejecutar con la misma ventana de tiempo";
   const edit = $(".edit-run", el);
   edit.hidden = !can;
   edit.addEventListener("click", () => window.manualEditor?.openFrom(qid));
@@ -1469,7 +1570,6 @@ function settleRun(card, qid, status, rows, live) {
   if (root) renderRuns(root);
   compareWithParent(card);
   state.runs.get(qid)?.forEach((id) => compareWithParent(state.cards.get(id)));
-  if (live) renderMine();
 }
 
 function paintPin(card) {
@@ -1619,55 +1719,6 @@ function notice(title, text, kind = "ok") {
   noticeTimer = setTimeout(() => (el.hidden = true), kind === "fail" ? 9000 : 4000);
 }
 
-// «Tus consultas»: arriba del timeline, las fijadas primero y después las tuyas (la más nueva arriba). El timeline
-// no se reordena: cada fila lleva a su tarjeta en su lugar.
-const MINE_KEY = "casebook-mine-collapsed";
-function renderMine() {
-  const box = $("#mine");
-  const pinned = [...state.pinned].filter((id) => state.cards.has(id));
-  const mine = [...state.manual].reverse().filter((id) => !state.pinned.has(id) && state.cards.has(id));
-  const ids = [...pinned, ...mine];
-  box.hidden = !ids.length || state.current == null;
-  if (box.hidden) return;
-  let collapsed = false;
-  try { collapsed = localStorage.getItem(`${MINE_KEY}:${state.current}`) === "1"; } catch {}
-  const toggle = $(".mine-toggle", box);
-  toggle.setAttribute("aria-expanded", String(!collapsed));
-  toggle.onclick = () => {
-    try { localStorage.setItem(`${MINE_KEY}:${state.current}`, collapsed ? "0" : "1"); } catch {}
-    renderMine();
-  };
-  const anyManual = ids.some((id) => state.cards.get(id).p.origin === "manual");
-  $(".mine-title", box).textContent = anyManual ? "Tus consultas" : "Fijadas";
-  $(".count", box).textContent = ids.length;
-  const list = $(".mine-list", box);
-  list.hidden = collapsed;
-  list.replaceChildren(...ids.map((id) => {
-    const c = state.cards.get(id);
-    const li = document.createElement("li");
-    li.className = `mine-row svc-${c.svc || "other"} ${c.status}`;
-    const icon = state.pinned.has(id) ? "pin" : RUN_ICON[c.p.run_mode] || "user";
-    li.innerHTML = `<span class="mine-kind" aria-hidden="true">${ICONS[icon]}</span><span class="svc-icon" aria-hidden="true">${ICONS[c.svc] || ""}</span>
-      <span class="env-pill" hidden></span><span class="mine-purpose"></span><span class="mine-result"></span><time></time>
-      <button class="ghost mine-go">Ir<span class="btn-icon" aria-hidden="true">${ICONS.chevron}</span></button>`;
-    const env = c.p.params?.env;
-    if (env && env !== "default") {
-      const pill = $(".env-pill", li);
-      pill.hidden = false;
-      pill.textContent = env.toUpperCase();
-      pill.dataset.tone = envTone(env);
-    }
-    $(".mine-purpose", li).textContent = c.p.purpose || c.p.tool;
-    const parent = c.p.parent_query_id && state.cards.get(c.p.parent_query_id);
-    const delta = parent && c.status === "ok" && parent.status === "ok" ? deltaText(c.rows, parent.rows) : "";
-    const result = c.status === "running" ? "corriendo" : c.status === "failed" ? "error" : `${c.rows} filas`;
-    $(".mine-result", li).textContent = result + (delta ? ` (${delta})` : "");
-    $("time", li).textContent = hourFmt.format(new Date(c.ts));
-    li.addEventListener("click", () => focusCard(id));
-    return li;
-  }));
-}
-
 function addProgress(card, ts, message) {
   const li = document.createElement("li");
   li.textContent = `${timeFmt.format(new Date(ts))} · ${message}`;
@@ -1710,6 +1761,7 @@ function hideApproval(card) {
 function queryCard(ev, p) {
   const el = $("#tpl-query").content.firstElementChild.cloneNode(true);
   fillIcons(el);
+  wireResult(el);
   const svc = svcOf(p.tool);
   el.dataset.key = ev.query_id;
   el.dataset.kind = svc || "other";
@@ -1742,18 +1794,185 @@ function queryCard(ev, p) {
   return el;
 }
 
-// Lo más nuevo va arriba. Si el ingeniero está leyendo más abajo, se compensa el scroll para que no salte.
-function prepend(el, live) {
-  const timeline = $("#timeline");
-  el.hidden = !cardMatches(el);
-  const reading = window.scrollY > 120;
-  const before = document.documentElement.scrollHeight;
-  timeline.prepend(el);
-  const running = runCard.pinned();
-  if (live && running && running !== el) timeline.prepend(running);
-  if (reading) window.scrollBy(0, document.documentElement.scrollHeight - before);
-  if (live) el.classList.add("fresh");
+// --- lista e inspector ------------------------------------------------------------------------------------
+// Cada tarjeta (consulta, nota, borrador, Slack, conexiones) vive en el inspector (#cards) y se ve solo la elegida;
+// en la lista (#timeline) la representa una fila compacta que copia sus datos (servicio, estado, filtros).
+const rows = new WeakMap(); // tarjeta -> fila
+
+function makeRow(el) {
+  const row = document.createElement("li");
+  row.className = "row";
+  row.card = el;
+  row.dataset.key = el.dataset.key;
+  row.setAttribute("role", "option");
+  row.setAttribute("aria-selected", "false");
+  row.tabIndex = -1;
+  row.innerHTML = `<span class="r-st" aria-hidden="true"></span><span class="r-svc"></span><span class="r-env"></span>
+    <span class="r-q"><span class="r-pin" aria-hidden="true" hidden>${ICONS.pin}</span><span class="r-text"></span></span>
+    <span class="r-rows n"></span><span class="r-ms n"></span><time class="r-time n"></time>
+    <span class="r-meta"><span class="r-meta-text"></span><span class="r-tag" hidden>tuya</span></span>`;
+  row.addEventListener("click", () => selectCard(row.dataset.key));
+  rows.set(el, row);
+  return row;
 }
+
+const msText = (ms) => (ms == null ? "" : ms >= 1000 ? `${(ms / 1000).toFixed(ms >= 10000 ? 0 : 1)}k` : String(ms));
+
+function syncRow(row) {
+  if (!row) return;
+  const el = row.card;
+  for (const k of ["kind", "error", "origin", "pinned", "hasManual"]) {
+    if (el.dataset[k] !== undefined) row.dataset[k] = el.dataset[k];
+    else delete row.dataset[k];
+  }
+  const q = state.cards.get(el.dataset.key);
+  const cls = el.classList;
+  let st = "ok", svc = el.dataset.kind || "", env = "", text = "", rowsN = "", ms = "", meta = "";
+  if (q) {
+    st = el.dataset.status || q.status;
+    svc = q.svc || q.p.tool;
+    env = q.p.params?.env && q.p.params.env !== "default" ? q.p.params.env : "";
+    text = q.p.purpose || q.p.tool;
+    rowsN = q.status === "ok" && q.rows != null ? String(q.rows) : "";
+    ms = msText(q.ms);
+    const secs = q.ms == null ? "" : q.ms >= 1000 ? `${(q.ms / 1000).toFixed(1)} s` : `${q.ms} ms`;
+    const label = { running: "corriendo", failed: "error", waiting: "esperando aprobación", rejected: "rechazada" }[st];
+    meta = [label || (rowsN && `${rowsN} ${rowsN === "1" ? "fila" : "filas"}`), secs].filter(Boolean).join(" · ");
+    row.dataset.tone = env ? envTone(env) : "";
+  } else if (cls.contains("run")) {
+    st = cls.contains("running") ? "running" : cls.contains("failed") ? "failed" : "ok";
+    svc = "auto";
+    meta = "análisis de Slack";
+    text = $(".purpose", el).textContent;
+  } else if (cls.contains("health")) {
+    st = cls.contains("has-fail") ? "failed" : "ok";
+    svc = "conn";
+    meta = "estado de conexiones";
+    text = $(".purpose", el).textContent;
+  } else if (cls.contains("draft")) {
+    st = "note";
+    svc = "draft";
+    meta = "para copiar";
+    text = $(".purpose", el).textContent;
+  } else if (cls.contains("note")) {
+    st = "note";
+    svc = "note";
+    meta = cls.contains("slack-analysis") ? "conclusión del análisis" : "nota de Claude";
+    // Las consultas citadas son pills (servicio, entorno, tool, hash): en la fila basta con «#hash».
+    const note = $(".note-text", el)?.cloneNode(true);
+    note?.querySelectorAll(".query-ref").forEach((ref) => ref.replaceWith(`#${$(".ref-id", ref).textContent}`));
+    text = note?.textContent || $(".slack-summary", el)?.textContent || $(".purpose", el).textContent;
+    row.classList.add("is-note");
+  } else {
+    st = el.dataset.error === "1" ? "failed" : "slack";
+    svc = "slack";
+    meta = "mensaje del canal";
+    text = $(".slack-quote", el)?.textContent || $(".purpose", el).textContent;
+  }
+  row.dataset.st = st;
+  row.dataset.svc = svc;
+  $(".r-svc", row).textContent = svc;
+  $(".r-env", row).textContent = env || "–";
+  $(".r-env", row).classList.toggle("none", !env);
+  $(".r-text", row).textContent = text.replace(/\s+/g, " ").trim();
+  $(".r-pin", row).hidden = el.dataset.pinned !== "1";
+  $(".r-rows", row).textContent = rowsN || (q ? "–" : "");
+  $(".r-ms", row).textContent = ms;
+  $(".r-time", row).textContent = el.dataset.at || $("time", el)?.textContent || "";
+  $(".r-meta-text", row).textContent = meta;
+  $(".r-tag", row).hidden = el.dataset.origin !== "manual";
+  const label = { running: "corriendo", ok: "ok", failed: "error", waiting: "esperando aprobación", rejected: "rechazada" }[st];
+  row.title = [label, text].filter(Boolean).join(" · ");
+}
+
+// Lo más nuevo va arriba. Si el ingeniero está leyendo más abajo de la lista, se compensa el scroll.
+function prepend(el, live) {
+  $("#cards").prepend(el);
+  const row = rows.get(el) || makeRow(el);
+  syncRow(row);
+  row.hidden = !cardMatches(row);
+  const list = $("#list-scroll");
+  const reading = list.scrollTop > 60;
+  const before = list.scrollHeight;
+  const timeline = $("#timeline");
+  timeline.prepend(row);
+  const running = runCard.pinned();
+  if (live && running && running !== el) timeline.prepend(rows.get(running));
+  if (reading) list.scrollTop += list.scrollHeight - before;
+  if (live) {
+    row.classList.add("fresh");
+    if (state.selected == null) selectCard(el.dataset.key, { quiet: true });
+  }
+}
+
+// Muestra en el inspector la tarjeta de la clave (o el resumen con SUMMARY; null, nada). Recuerda la elección en la
+// dirección sin agregar historial, así un link copiado abre lo mismo.
+function selectCard(key, { quiet = false } = {}) {
+  const prev = state.selected;
+  if (prev && prev !== SUMMARY) {
+    const old = cardEl(prev);
+    old?.classList.remove("selected");
+    const r = old && rows.get(old);
+    if (r) {
+      r.classList.remove("selected");
+      r.setAttribute("aria-selected", "false");
+    }
+  }
+  const el = key && key !== SUMMARY ? cardEl(key) : null;
+  state.selected = key === SUMMARY ? SUMMARY : el ? el.dataset.key : null;
+  if (el) {
+    el.classList.add("selected");
+    const r = rows.get(el);
+    if (r) {
+      r.classList.add("selected");
+      r.setAttribute("aria-selected", "true");
+    }
+  }
+  showInspector();
+  if (state.selected !== prev) $("#inspector").scrollTop = 0;
+  if (!quiet && state.current != null && currentView() === "sessions") {
+    const hash = `#/sessions/${state.current}${state.selected ? `/${state.selected}` : ""}`;
+    if (location.hash !== hash) {
+      if (isMobile() && state.selected) history.pushState({ mobile: true }, "", hash);
+      else history.replaceState(null, "", hash);
+    }
+    setMobileScreen();
+  }
+}
+
+function selectFirst() {
+  const first = [...$("#timeline").children].find((r) => !r.hidden);
+  selectCard(first?.dataset.key ?? null, { quiet: true });
+}
+
+function showInspector() {
+  const summary = state.selected === SUMMARY;
+  $("#summary").hidden = !summary || state.current == null;
+  $("#inspector-empty").hidden = summary || (state.selected != null && !!cardEl(state.selected)) || state.current == null;
+  $("#session-head .show-summary")?.setAttribute("aria-pressed", String(summary));
+}
+
+// Teclado en la lista: ↑/↓ (o j/k) cambian la consulta elegida; «/» va al filtro.
+function moveSelection(delta) {
+  const visible = [...$("#timeline").children].filter((r) => !r.hidden);
+  if (!visible.length) return;
+  const i = visible.findIndex((r) => r.dataset.key === state.selected);
+  const next = visible[Math.max(0, Math.min(visible.length - 1, i < 0 ? 0 : i + delta))];
+  selectCard(next.dataset.key);
+  next.scrollIntoView({ block: "nearest" });
+}
+
+document.addEventListener("keydown", (e) => {
+  if (currentView() !== "sessions" || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.closest?.("input, textarea, select, [contenteditable], dialog")) return;
+  if (document.querySelector("dialog[open]")) return;
+  if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); moveSelection(1); }
+  else if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); moveSelection(-1); }
+  else if (e.key === "/") {
+    const input = $("#session-head .card-search");
+    if (input) { e.preventDefault(); input.focus(); }
+  }
+});
 
 function bump(svc, delta) {
   if (!svc) return;
@@ -1762,6 +1981,7 @@ function bump(svc, delta) {
 }
 
 function setStatus(el, cls, label) {
+  el.dataset.status = cls;
   const s = $(".status", el);
   s.className = `status ${cls}`;
   s.textContent = label;
@@ -1831,12 +2051,15 @@ function wireResult(el) {
     el.dataset.emailsVisible = String(el.dataset.emailsVisible !== "true");
     refreshEmailVisibility(el);
   });
-  el.querySelectorAll(".tabs button").forEach((btn) =>
+  el.querySelectorAll(".insp-tabs button").forEach((btn) =>
     btn.addEventListener("click", () => {
-      el.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
-      const json = btn.dataset.tab === "json";
-      $(".tables", el).hidden = json;
-      $(".json", el).hidden = !json;
+      el.querySelectorAll(".insp-tabs button").forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
+      el.querySelectorAll(".tab-panel").forEach((panel) => (panel.hidden = panel.dataset.panel !== btn.dataset.tab));
+      if (btn.dataset.tab === "query") {
+        $(".query-full", el).textContent = $(".query-text", el).textContent || "Sin texto de consulta: mira los parámetros.";
+        $(".progress-label", el).hidden = !$(".progress", el).childElementCount;
+        refreshEmailVisibility(el);
+      }
     })
   );
 }
@@ -1901,6 +2124,7 @@ function tableBlock({ name, columns, rows }, queryEl) {
         r.forEach((v, i) => {
           const td = document.createElement("td");
           td.textContent = cell(v);
+          td.dataset.col = columns[i];
           if (numeric[i]) td.className = "num";
           row.append(td);
         });
@@ -1979,47 +2203,82 @@ function renderHealth(h) {
     ...items.map((c) => {
       const li = document.createElement("li");
       li.className = c.status;
-      li.dataset.tipPlace = "right";
-      li.dataset.tipTitle = connName(c.name);
-      li.dataset.tipStatus = c.status;
-      li.dataset.tipStatusLabel = words[c.status] || c.status;
-      li.dataset.tip = c.details.filter(Boolean).join("\n");
-      li.innerHTML = `<span class="conn-icon" aria-hidden="true"></span><span class="name"></span><span class="state"></span>`;
+      li.innerHTML = `<span class="conn-icon" aria-hidden="true"></span><span class="name"></span><span class="state"></span><span class="detail"></span>`;
       $(".conn-icon", li).innerHTML = icons[c.status] || ICONS.unknown;
       $(".name", li).textContent = connName(c.name);
-      // «ok» ya lo dice el ícono; el texto queda para quien lee con lector de pantalla.
       $(".state", li).textContent = words[c.status] || c.status;
       if (c.status === "ok") $(".state", li).classList.add("sr-only");
+      $(".detail", li).textContent = c.details.filter(Boolean).join("\n");
       return li;
     })
   );
+  // En la barra: un punto del color del estado y el nombre corto de cada sistema.
+  const bar = $("#sb-conns");
+  bar.replaceChildren(...(items.length ? items : [{ name: "conexiones", status: "unknown", details: [] }]).map((c) => {
+    const span = document.createElement("span");
+    span.className = `sb-conn ${c.status}`;
+    span.innerHTML = `<span class="sb-dot" aria-hidden="true"></span><span></span>`;
+    span.lastChild.textContent = connName(c.name);
+    return span;
+  }));
+  const bad = items.filter((c) => c.status !== "ok");
+  const failing = items.filter((c) => c.status === "fail").length;
+  const msum = $("#sb-msum");
+  msum.dataset.state = !items.length ? "unknown" : failing ? "fail" : bad.length ? "warn" : "ok";
+  $(".sb-msum-text", msum).textContent = !items.length ? "conexiones sin revisar"
+    : failing ? `${failing} ${failing === 1 ? "conexión falla" : "conexiones fallan"}`
+    : bad.length ? `${bad.length} con aviso` : "conexiones ok";
+  bar.dataset.tip = items.length
+    ? (bad.length ? bad.map((c) => `${connName(c.name)}: ${words[c.status]}`).join("\n") + "\nClic: ver el detalle" : "Todo ok. Clic: ver el detalle")
+    : "Sin chequeos todavía";
   connPanel.update(items);
-  $("#conn-when").textContent = h ? relTime(h.ts) : "";
-  $("#conn-when").dataset.tip = h ? `Último chequeo: ${dateFmt.format(new Date(h.ts))}` : "";
+  setConnWhen(h ? `revisado ${relTime(h.ts)}` : "", h ? `Último chequeo: ${dateFmt.format(new Date(h.ts))}` : "");
   if (typeof settingsView !== "undefined") settingsView.onHealth(h);
 }
 
-// Panel de conexiones plegable. Si todo está ok se pliega solo y deja un resumen («7 ok»); si algo falla o
-// avisa se despliega. Si el ingeniero lo abre o cierra a mano se respeta hasta que cambie el estado.
-const connPanel = (() => {
-  const toggle = $("#conn-toggle");
-  const body = $("#conn-body");
-  const summary = $("#conn-summary");
-  $(".conn-chevron", toggle).innerHTML = ICONS.chevron;
-  let signature = null; // estado de todos los sistemas; si cambia, vuelve el modo automático
-  let manual = null;    // true/false si el ingeniero lo tocó
+function setConnWhen(text, tip = "") {
+  $("#conn-when").textContent = text;
+  $("#conn-when").dataset.tip = tip;
+}
 
-  function setOpen(open) {
-    toggle.setAttribute("aria-expanded", String(open));
-    body.hidden = !open;
-    toggle.closest(".conn-panel").classList.toggle("collapsed", !open);
+// Popovers de la barra de estado (conexiones y Slack): se abren arriba del botón y se cierran con Esc o clic afuera.
+const popovers = (() => {
+  let open = null;
+  function show(pop, button) {
+    if (open && open.pop !== pop) hide();
+    pop.hidden = false;
+    button.setAttribute("aria-expanded", "true");
+    const r = button.getBoundingClientRect();
+    const w = pop.offsetWidth;
+    pop.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, r.left))}px`;
+    pop.style.bottom = `${window.innerHeight - r.top + 6}px`;
+    open = { pop, button };
   }
-
-  toggle.addEventListener("click", () => {
-    manual = toggle.getAttribute("aria-expanded") !== "true";
-    setOpen(manual);
+  function hide() {
+    if (!open) return;
+    open.pop.hidden = true;
+    open.button.setAttribute("aria-expanded", "false");
+    open = null;
+  }
+  function toggle(pop, button) {
+    if (open?.pop === pop) hide();
+    else show(pop, button);
+  }
+  document.addEventListener("click", (e) => {
+    if (!open || open.pop.contains(e.target) || open.button.contains(e.target)) return;
+    // Un clic en un diálogo abierto desde el popover (elegir un mensaje de Slack) no lo cierra.
+    if (e.target.closest?.("dialog")) return;
+    hide();
   });
+  document.addEventListener("keydown", (e) => e.key === "Escape" && open && !document.querySelector("dialog[open]") && hide());
+  return { show, hide, toggle, isOpen: (pop) => open?.pop === pop };
+})();
 
+// El resumen del popover de conexiones. expand() lo abre (lo usa la guía).
+const connPanel = (() => {
+  const summary = $("#conn-summary");
+  $("#sb-conns").addEventListener("click", () => popovers.toggle($("#conn-pop"), $("#sb-conns")));
+  $("#sb-msum").addEventListener("click", () => popovers.toggle($("#conn-pop"), $("#sb-msum")));
   function update(items) {
     const count = (st) => items.filter((c) => c.status === st).length;
     const bad = count("fail"), warn = count("warn"), unknown = count("unknown"), ok = count("ok");
@@ -2029,16 +2288,8 @@ const connPanel = (() => {
     if (unknown) parts.push(`<span class="sum unknown">${ICONS.unknown}${unknown}</span>`);
     if (ok) parts.push(`<span class="sum ok">${ICONS.ok}${ok}</span>`);
     summary.innerHTML = parts.join("");
-    summary.dataset.tip = [bad && `${bad} con falla`, warn && `${warn} con aviso`, unknown && `${unknown} sin chequear`, ok && `${ok} ok`]
-      .filter(Boolean).join("\n");
-
-    const sig = items.map((c) => `${c.name}:${c.status}`).join("|");
-    if (sig !== signature) { signature = sig; manual = null; }
-    const healthy = items.length > 0 && ok === items.length;
-    setOpen(manual ?? !healthy);
   }
-
-  return { update, expand: () => setOpen(true) };
+  return { update, expand: () => popovers.show($("#conn-pop"), isMobile() ? $("#sb-msum") : $("#sb-conns")) };
 })();
 
 // Corre doctor en el servidor (sin reparar túneles). Lo usan el panel lateral y Ajustes.
@@ -2049,7 +2300,7 @@ function recheckHealth() {
   const btn = $("#recheck");
   btn.disabled = true;
   btn.classList.add("spinning");
-  $("#conn-when").textContent = "revisando…";
+  setConnWhen("revisando…");
   rechecking = (async () => {
     let failed = null;
     try {
@@ -2067,8 +2318,7 @@ function recheckHealth() {
     if (failed) {
       // Sin esto el panel se quedaba con el chequeo viejo y parecía que el botón no hacía nada.
       renderHealth(health);
-      $("#conn-when").textContent = "falló";
-      $("#conn-when").dataset.tip = `No se pudo revisar: ${failed}`;
+      setConnWhen("revisión fallida", `No se pudo revisar: ${failed}`);
     }
   })();
   return rechecking;
@@ -2126,15 +2376,23 @@ function currentView() {
 
 function showView(view) {
   $("#sessions-view").hidden = view !== "sessions";
-  $("#sessions-side").hidden = view !== "sessions";
+  document.body.dataset.view = view;
+  setMobileScreen();
   $("#settings-view").hidden = view !== "settings";
   $("#skills-view").hidden = view !== "skills";
   $("#knowledge-view").hidden = view !== "knowledge";
   document.querySelectorAll(".nav-item").forEach((a) =>
     a.dataset.view === view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")
   );
+  syncTitle();
+}
+
+// El título de la pestaña: la vista, o el caso abierto (cambia al pasar a otro caso o al renombrarlo).
+function syncTitle() {
+  const view = currentView();
   const titles = { knowledge: "Conocimiento · ", settings: "Ajustes · ", skills: "Skills · " };
-  document.title = `${titles[view] || ""}Dev Support Viewer`;
+  const session = view === "sessions" ? currentSession() : null;
+  document.title = `${titles[view] || (session ? `${session.card || session.name} · ` : "")}casebook`;
 }
 
 function route() {
@@ -2153,13 +2411,14 @@ function route() {
     return;
   }
   const id = sessionFromHash();
+  setMobileScreen();
   if (id == null) {
-    // "#/sessions" a secas (el link de la barra): vuelve a la sesión que estaba abierta.
-    if (state.current != null) history.replaceState(null, "", `#/sessions/${state.current}`);
+    // "#/sessions" a secas (el link del rail): en escritorio vuelve a la sesión abierta; en mobile es la lista.
+    if (state.current != null && !isMobile()) history.replaceState(null, "", `#/sessions/${state.current}`);
     return;
   }
   if (id !== state.current) openSession(id);
-  else focusCard(cardKeyFromHash());
+  else if (cardKeyFromHash()) focusCard(cardKeyFromHash());
 }
 
 window.addEventListener("hashchange", route);
@@ -2168,7 +2427,7 @@ window.addEventListener("hashchange", route);
 setInterval(() => {
   renderSessions();
   renderHead();
-  if (health && !rechecking && !recheckFailed) $("#conn-when").textContent = relTime(health.ts);
+  if (health && !rechecking && !recheckFailed) $("#conn-when").textContent = `revisado ${relTime(health.ts)}`;
 }, 30_000);
 
 // --- búsqueda entre sesiones -----------------------------------------------------------------------------
@@ -2231,6 +2490,388 @@ function highlight(el, text, q) {
   el.replaceChildren(text.slice(0, i), mark, text.slice(i + q.length));
 }
 
+// --- pestañas de casos ------------------------------------------------------------------------------------
+// Los casos abiertos, en el orden en que se abrieron. Se recuerdan en este navegador; abrir una sesión (a mano o
+// porque «seguir activa» saltó a ella) le agrega su pestaña.
+const TABS_KEY = "casebook-tabs";
+const MAX_TABS = 8;
+state.tabs = (() => {
+  try {
+    const ids = JSON.parse(localStorage.getItem(TABS_KEY) || "[]");
+    return Array.isArray(ids) ? ids.filter(Number.isInteger) : [];
+  } catch {
+    return [];
+  }
+})();
+
+function saveTabs() {
+  try {
+    localStorage.setItem(TABS_KEY, JSON.stringify(state.tabs));
+  } catch {}
+}
+
+function openTab(id) {
+  if (state.tabs.includes(id)) return;
+  state.tabs.push(id);
+  // Sin lugar: se va la pestaña más vieja que no sea la abierta.
+  while (state.tabs.length > MAX_TABS) state.tabs.splice(state.tabs.findIndex((t) => t !== id), 1);
+  saveTabs();
+}
+
+function closeTab(id) {
+  const i = state.tabs.indexOf(id);
+  if (i < 0) return;
+  state.tabs.splice(i, 1);
+  saveTabs();
+  if (id !== state.current) return renderTabs();
+  const next = state.tabs[i] ?? state.tabs[i - 1];
+  if (next != null) location.hash = `#/sessions/${next}`;
+  else {
+    history.replaceState(null, "", "#/sessions");
+    openSession(null);
+  }
+}
+
+// El punto de la pestaña: ámbar si está en curso o analizándose, rojo si tuvo errores, verde si no.
+function tabTone(s) {
+  if (s.id === state.analyzingSession) return "running";
+  if (s.id === state.current && Object.values(state.stats).some((st) => st.running)) return "running";
+  return s.errors ? "fail" : "ok";
+}
+
+function tabLabel(s) {
+  return s.card || s.name;
+}
+
+function renderTabs() {
+  const nav = $("#case-tabs");
+  if (!nav) return;
+  const tabs = state.tabs.map((id) => state.sessions.find((s) => s.id === id)).filter(Boolean);
+  nav.replaceChildren(...tabs.map((s) => {
+    const a = document.createElement("a");
+    a.className = "case-tab";
+    a.href = `#/sessions/${s.id}`;
+    a.dataset.tone = tabTone(s);
+    if (s.id === state.current) a.setAttribute("aria-current", "page");
+    a.innerHTML = `<span class="tab-dot" aria-hidden="true"></span><span class="tab-label"></span>
+      <button class="tab-close" aria-label="Cerrar">${ICONS.close}</button>`;
+    $(".tab-label", a).textContent = tabLabel(s);
+    a.dataset.tip = [s.name !== tabLabel(s) ? s.name : "", s.errors ? `${s.errors} con error` : "",
+      `#${s.id} · ${relTime(s.last_event_at || s.created_at)}`].filter(Boolean).join("\n");
+    a.dataset.tipPlace = "bottom";
+    $(".tab-close", a).setAttribute("aria-label", `Cerrar ${tabLabel(s)}`);
+    $(".tab-close", a).addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeTab(s.id);
+    });
+    // Clic del medio: cerrar, como en el navegador.
+    a.addEventListener("auxclick", (e) => {
+      if (e.button !== 1) return;
+      e.preventDefault();
+      closeTab(s.id);
+    });
+    return a;
+  }));
+}
+
+$("#tab-add").addEventListener("click", () => palette.open());
+
+// --- paleta de comandos (⌘K) -----------------------------------------------------------------------------
+// Ir a un caso (la lista de sesiones con sus filtros), buscar texto en todas las sesiones y correr un comando.
+const palette = (() => {
+  const dialog = $("#palette");
+  const input = $("#search");
+  const COMMANDS = [
+    { label: "Nueva consulta en esta sesión", icon: "plus", when: () => state.current != null, run: () => window.manualEditor?.openNew() },
+    { label: "Resumen de la sesión", icon: "health", when: () => state.current != null, run: () => { location.hash = `#/sessions/${state.current}`; selectCard(SUMMARY); } },
+    { label: "Copiar la sesión en Markdown", icon: "copy", when: () => state.current != null, run: async () => {
+      const md = await fetch(`/api/sessions/${state.current}/export.md`).then((r) => r.text());
+      await navigator.clipboard.writeText(md);
+      notice("Copiado", "La investigación quedó en el portapapeles en Markdown.");
+    } },
+    { label: "Revisar las conexiones", icon: "refresh", run: () => { recheckHealth(); connPanel.expand(); } },
+    { label: "Slack: vigilancia y análisis", icon: "slack", when: () => !$("#sb-slack").hidden, run: () => popovers.show($("#slack-pop"), $("#sb-slack")) },
+    { label: "Conocimiento", icon: "db", run: () => (location.hash = "#/knowledge") },
+    { label: "Skills", icon: "skills", run: () => (location.hash = "#/skills") },
+    { label: "Ajustes", icon: "settings", run: () => (location.hash = "#/settings") },
+  ];
+
+  function renderCommands() {
+    const q = input.value.trim().toLowerCase();
+    const list = COMMANDS.filter((c) => (!c.when || c.when()) && (!q || c.label.toLowerCase().includes(q)));
+    $("#pal-commands").replaceChildren(...list.map((c) => {
+      const b = document.createElement("button");
+      b.className = "pal-cmd";
+      b.innerHTML = `<span class="btn-icon" aria-hidden="true">${ICONS[c.icon] || ""}</span><span></span>`;
+      b.lastChild.textContent = c.label;
+      b.addEventListener("click", () => {
+        close();
+        c.run();
+      });
+      const li = document.createElement("li");
+      li.append(b);
+      return li;
+    }));
+    $("#pal-commands").hidden = !list.length;
+  }
+
+  function items() {
+    return [...dialog.querySelectorAll(".pal-cmd, #sessions:not([hidden]) > a, #search-results:not([hidden]) > a")]
+      .filter((el) => el.offsetParent !== null);
+  }
+
+  function setActive(el) {
+    dialog.querySelectorAll(".pal-active").forEach((x) => x.classList.remove("pal-active"));
+    if (!el) return;
+    el.classList.add("pal-active");
+    el.scrollIntoView({ block: "nearest" });
+  }
+
+  function open() {
+    if (dialog.open) return input.focus();
+    renderCommands();
+    renderSessions();
+    dialog.showModal();
+    input.select();
+    // Primero, la sesión abierta en la lista: así ↓ ya está en la siguiente.
+    setActive(items().find((el) => el.getAttribute("aria-current") === "page") || items()[0]);
+  }
+
+  function close() {
+    if (dialog.open) dialog.close();
+  }
+
+  input.addEventListener("input", () => {
+    renderCommands();
+    requestAnimationFrame(() => setActive(items()[0]));
+  });
+  input.addEventListener("keydown", (e) => {
+    const list = items();
+    const i = list.findIndex((el) => el.classList.contains("pal-active"));
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const next = list[(i + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length];
+      setActive(next);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      (list[i] || list[0])?.click();
+    }
+  });
+  // Ir a una sesión o a un resultado cierra la paleta.
+  dialog.addEventListener("click", (e) => {
+    if (e.target === dialog) return close();
+    if (e.target.closest("#sessions a, #search-results a")) close();
+  });
+  $("#cmdk-open").addEventListener("click", open);
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (dialog.open) close();
+      else if (!document.querySelector("dialog[open]")) open();
+    }
+  });
+  // En Mac se muestra ⌘K; en el resto, Ctrl K.
+  if (!/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) {
+    $(".cmdk-key").textContent = "Ctrl K";
+    $("#tab-add").dataset.tip = "Abrir otro caso (Ctrl K)";
+  }
+  return { open, close };
+})();
+
+// --- mobile: tres pantallas, Casos → Caso → Consulta ----------------------------------------------------------
+// La pantalla sale de la dirección: #/sessions (casos), #/sessions/<id> (el caso), #/sessions/<id>/<clave> (la
+// consulta). Así el «atrás» del teléfono vuelve un paso. Debajo de 760 px; en escritorio no cambia nada.
+const mobileQuery = window.matchMedia("(max-width: 760px)");
+const isMobile = () => mobileQuery.matches;
+
+function setMobileScreen() {
+  const view = currentView();
+  const id = view === "sessions" ? sessionFromHash() : null;
+  document.body.dataset.mscreen = view !== "sessions" ? "other" : id == null ? "cases" : cardKeyFromHash() ? "query" : "case";
+  const session = currentSession();
+  $(".m-back-label").textContent = session ? session.card || session.name : "Caso";
+  $(".list-col").classList.remove("menu-open");
+  $("#m-more").setAttribute("aria-expanded", "false");
+}
+mobileQuery.addEventListener("change", () => {
+  setMobileScreen();
+  renderMobileCases();
+});
+
+// «‹ SUP-42»: si se llegó desde el caso, atrás; si se abrió el link directo, al caso.
+$("#m-back-case").addEventListener("click", () => {
+  if (history.state?.mobile) history.back();
+  else location.hash = `#/sessions/${state.current}`;
+});
+$("#m-new-query").addEventListener("click", () => window.manualEditor?.openNew());
+$("#m-palette").addEventListener("click", () => palette.open());
+// «⋯» del caso: muestra las acciones de la sesión (resumen, consulta, card, Markdown) y el loop.
+$("#m-more").addEventListener("click", (e) => {
+  const open = !$(".list-col").classList.contains("menu-open");
+  $(".list-col").classList.toggle("menu-open", open);
+  e.currentTarget.setAttribute("aria-expanded", String(open));
+});
+
+// La lista de casos: filtros propios (todos, cards, slack, errores), búsqueda y agrupada por día.
+const mobileCases = { filter: "all", text: "", hits: [] };
+const M_FILTERS = [
+  { key: "all", label: "todos", test: () => true },
+  { key: "card", label: "cards", test: (s) => sessionOrigin(s) === "card" },
+  { key: "slack", label: "slack", test: (s) => sessionOrigin(s) === "slack" },
+  { key: "errors", label: "errores", test: (s) => s.errors > 0 },
+];
+
+function caseState(s) {
+  if (s.id === state.analyzingSession || (s.id === state.current && Object.values(state.stats).some((st) => st.running)))
+    return { label: "en curso", tone: "running" };
+  if (s.errors) return { label: "con errores", tone: "fail" };
+  if (["completed", "stopped"].includes(s.loop?.status)) return { label: "cerrado", tone: "closed" };
+  return { label: "", tone: "ok" };
+}
+
+function dayLabel(ts) {
+  const d = new Date(ts);
+  const today = new Date();
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return "hoy";
+  if (d.toDateString() === yesterday.toDateString()) return "ayer";
+  return dayFmt.format(d);
+}
+
+function renderMobileCases() {
+  const list = $("#m-list");
+  if (!list || !isMobile()) return;
+  const text = mobileCases.text.toLowerCase();
+  const byText = state.sessions.filter((s) => !text || `${s.card || ""} ${s.name}`.toLowerCase().includes(text));
+  $("#m-chips").replaceChildren(...M_FILTERS.map((f) => {
+    const b = document.createElement("button");
+    b.className = `m-chip m-chip-${f.key}`;
+    b.setAttribute("aria-pressed", String(mobileCases.filter === f.key));
+    b.textContent = `${f.label} ${byText.filter(f.test).length}`;
+    b.addEventListener("click", () => {
+      mobileCases.filter = f.key;
+      renderMobileCases();
+    });
+    return b;
+  }));
+  const test = M_FILTERS.find((f) => f.key === mobileCases.filter).test;
+  const shown = byText.filter(test);
+  const parts = [];
+  let day = null;
+  for (const s of shown) {
+    const label = dayLabel(s.last_event_at || s.created_at);
+    if (label !== day) {
+      day = label;
+      parts.push(Object.assign(document.createElement("p"), { className: "m-day", textContent: label }));
+    }
+    const st = caseState(s);
+    const a = document.createElement("a");
+    a.className = "m-case";
+    a.href = `#/sessions/${s.id}`;
+    a.dataset.tone = st.tone;
+    if (s.id === state.current) a.setAttribute("aria-current", "page");
+    a.innerHTML = `<span class="m-dot" aria-hidden="true"></span><span class="m-case-body">
+        <span class="m-case-top"><span class="m-case-card"></span><span class="m-case-state"></span></span>
+        <span class="m-case-name"></span><span class="m-case-sub"></span></span>
+      <span class="m-chev" aria-hidden="true">${ICONS.chevron}</span>`;
+    const top = s.card || (s.slack ? "slack" : `#${s.id}`);
+    $(".m-case-card", a).textContent = top;
+    $(".m-case-state", a).textContent = st.label;
+    $(".m-case-name", a).textContent = s.name !== top ? s.name : "";
+    const err = s.errors ? ` · ${s.errors} err` : "";
+    $(".m-case-sub", a).textContent = `${s.events} ${s.events === 1 ? "evento" : "eventos"} · ${relTime(s.last_event_at || s.created_at)}${err}`;
+    parts.push(a);
+  }
+  if (!shown.length) parts.push(Object.assign(document.createElement("p"), { className: "empty m-empty",
+    textContent: state.sessions.length ? "Ningún caso coincide." : "Todavía no hay casos. Pídele a Claude que investigue uno." }));
+  // Lo que encuentra la búsqueda dentro de las sesiones (notas, consultas, resultados).
+  if (mobileCases.hits.length) {
+    parts.push(Object.assign(document.createElement("p"), { className: "m-day", textContent: "en las sesiones" }));
+    for (const h of mobileCases.hits) {
+      const a = document.createElement("a");
+      a.className = "m-hit";
+      a.href = `#/sessions/${h.session_id}/${h.query_id || "e" + h.event_id}`;
+      a.innerHTML = `<span class="m-hit-name"></span><span class="m-hit-snippet"></span>`;
+      $(".m-hit-name", a).textContent = `${h.session} · ${KIND[h.type] || h.type}`;
+      highlight($(".m-hit-snippet", a), h.snippet, mobileCases.text);
+      parts.push(a);
+    }
+  }
+  list.replaceChildren(...parts);
+}
+
+let mobileSearchTimer;
+$("#m-search").addEventListener("input", (e) => {
+  mobileCases.text = e.target.value.trim();
+  renderMobileCases();
+  clearTimeout(mobileSearchTimer);
+  mobileSearchTimer = setTimeout(async () => {
+    const q = mobileCases.text;
+    mobileCases.hits = q.length >= 2 ? await fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.json(), () => []) : [];
+    if (q === mobileCases.text) renderMobileCases();
+  }, 250);
+});
+
+// --- ancho de la lista: el borde con el inspector se arrastra (o ←/→ con el foco), doble clic vuelve al de siempre ---
+(() => {
+  const KEY = "casebook-list-w", MIN = 360, MIN_INSPECTOR = 420;
+  const handle = $("#list-resize"), consoleEl = $("#sessions-view"), list = $(".list-col");
+  if (!handle || !consoleEl || !list) return;
+  let wanted = null; // el ancho que eligió; si la ventana se achica se ajusta, pero vuelve a este al agrandarla
+  try { wanted = Number(localStorage.getItem(KEY)) || null; } catch {}
+  const max = () => Math.max(MIN, consoleEl.getBoundingClientRect().width - MIN_INSPECTOR);
+  const show = () => {
+    if (wanted == null) { consoleEl.style.removeProperty("--list-w"); return; }
+    const px = Math.round(Math.min(max(), Math.max(MIN, wanted)));
+    consoleEl.style.setProperty("--list-w", `${px}px`);
+    handle.setAttribute("aria-valuenow", String(px));
+  };
+  const set = (w, save = true) => {
+    wanted = Math.round(Math.min(max(), Math.max(MIN, w)));
+    show();
+    if (save) try { localStorage.setItem(KEY, String(wanted)); } catch {}
+  };
+  const width = () => list.getBoundingClientRect().width;
+  handle.setAttribute("aria-valuemin", String(MIN));
+  show();
+
+  handle.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    const startX = e.clientX, startW = width();
+    document.body.classList.add("resizing-cols");
+    const move = (ev) => set(startW + ev.clientX - startX, false);
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+      document.body.classList.remove("resizing-cols");
+      set(width());
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
+  });
+  const reset = () => {
+    wanted = null;
+    show();
+    handle.removeAttribute("aria-valuenow");
+    try { localStorage.removeItem(KEY); } catch {}
+  };
+  handle.addEventListener("dblclick", reset);
+  handle.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 64 : 16;
+    if (e.key === "ArrowLeft") set(width() - step);
+    else if (e.key === "ArrowRight") set(width() + step);
+    else if (e.key === "Home") reset();
+    else return;
+    e.preventDefault();
+  });
+  window.addEventListener("resize", show);
+})();
+
 (async function main() {
   fillIcons();
   // Se fija el cursor antes de cargar, así no se pierde nada entre la carga y la conexión SSE.
@@ -2250,13 +2891,13 @@ function highlight(el, text, q) {
   void recheckHealth();
   await loadSessions();
   const id = sessionFromHash() ?? state.sessions[0]?.id ?? null;
-  if (id != null && currentView() === "sessions" && sessionFromHash() == null) {
+  if (id != null && currentView() === "sessions" && sessionFromHash() == null && !isMobile()) {
     history.replaceState(null, "", `#/sessions/${id}`);
   }
   showView(currentView());
   await openSession(id);
   if (currentView() === "settings") settingsView.show();
-  skillsView.init(); // el aviso de la barra lateral si una skill del repo no está bien instalada
+  skillsView.init(); // el aviso en el ícono de Skills si una skill del repo no está bien instalada
   if (currentView() === "skills") skillsView.show();
   if (currentView() === "knowledge") knowledgeView.show();
   connect(latest_event_id);

@@ -283,7 +283,7 @@ const onboarding = (() => {
       backup_poll_minutes: 15, recent: [], manual: null, last_error: null, listener_error: null, last_poll: Date.now() / 1000 };
 
     // Lo real se va con una animación y queda el visor vacío, como recién instalado.
-    const out = [...document.querySelectorAll("#sessions > a")];
+    const out = [...document.querySelectorAll("#case-tabs > a")];
     const main = [$("#sessions-view"), $("#settings-view"), $("#skills-view"), $("#knowledge-view")].filter((el) => !el.hidden);
     await gsap.timeline()
       .to(out, { x: -18, opacity: 0, duration: D(0.28), stagger: D(0.025), ease: "power2.in" })
@@ -322,13 +322,13 @@ const onboarding = (() => {
       $("#search").value = search;
       runSearch(search);
     }
-    gsap.from("#sessions > a", { x: -12, opacity: 0, duration: D(0.35), stagger: D(0.02), ease: "power2.out", clearProps: "all" });
+    gsap.from("#case-tabs > a", { x: -12, opacity: 0, duration: D(0.35), stagger: D(0.02), ease: "power2.out", clearProps: "all" });
   }
 
   async function showSession(id) {
     if (currentView() !== "sessions" || sessionFromHash() !== id) location.hash = `#/sessions/${id}`;
     const last = demo.events.get(id)?.at(-1)?.id || 0;
-    await waitFor(() => state.current === id && state.lastEventId >= last && $("#session-head .stats"));
+    await waitFor(() => state.current === id && state.lastEventId >= last && $("#session-head .head-stats"));
   }
 
   async function goView(hash, ready) {
@@ -336,7 +336,12 @@ const onboarding = (() => {
     await waitFor(ready);
   }
 
-  const card = (id) => () => document.querySelector(`#timeline [data-key="${id}"]`);
+  // La tarjeta se ve en el inspector solo si está elegida: el paso que la señala la elige.
+  const show = (el) => {
+    if (el && state.selected !== el.dataset.key) selectCard(el.dataset.key, { quiet: true });
+    return el;
+  };
+  const card = (id) => () => show(cardEl(id));
 
   // --- pasos ----------------------------------------------------------------------------------------------
 
@@ -354,15 +359,16 @@ const onboarding = (() => {
       id: "session",
       kicker: "Sesiones",
       title: "Llega un caso nuevo",
-      text: "Cuando le pides a Claude «Investiga CASO-20431», la sesión aparece aquí. Con «Seguir la sesión activa» marcado, " +
-        "el visor la abre solo.",
-      target: () => document.querySelector(`#sessions a[href="#/sessions/${CASE_ID}"]`),
-      place: "right",
+      text: "Cuando le pides a Claude «Investiga CASO-20431», la sesión se abre como una pestaña. Con «seguir activa» " +
+        "marcado (abajo a la derecha), el visor salta a ella solo. ⌘K abre cualquier otro caso.",
+      target: () => document.querySelector(`#case-tabs a[href="#/sessions/${CASE_ID}"]`),
+      place: "bottom",
       async enter() {
         if (!demo.sessions.some((s) => s.id === CASE_ID)) {
           addSession({ id: CASE_ID, name: "CASO-20431", card: "CASO-20431" });
           await loadSessions();
-          const a = await waitFor(() => document.querySelector(`#sessions a[href="#/sessions/${CASE_ID}"]`));
+          await showSession(CASE_ID);
+          const a = await waitFor(() => document.querySelector(`#case-tabs a[href="#/sessions/${CASE_ID}"]`));
           if (a) gsap.from(a, { x: -24, opacity: 0, duration: D(0.6), ease: "back.out(1.8)", clearProps: "all" });
         }
         await showSession(CASE_ID);
@@ -372,8 +378,8 @@ const onboarding = (() => {
       id: "query",
       kicker: "Consultas en vivo",
       title: "Cada consulta llega mientras corre",
-      text: "La tarjeta muestra el servicio, la tool, el propósito que escribió Claude y su estado. Con «Parámetros» y " +
-        "«Copiar consulta» puedes repetirla tú.",
+      text: "Cada consulta es una fila de la lista; la elegida se ve a la derecha con su tool, su entorno, el propósito " +
+        "que escribió Claude y su estado. Con «Parámetros» y «Copiar» puedes repetirla tú.",
       target: card(Q.os),
       place: "bottom",
       async enter() {
@@ -418,13 +424,14 @@ const onboarding = (() => {
       id: "costs",
       kicker: "Gastos",
       title: "Lo que lleva gastado la sesión",
-      text: "Cada servicio cuenta sus consultas, las que siguen en curso y los errores. CloudWatch cobra por GB escaneado, " +
-        "así que también suma su costo en dólares; cada tarjeta muestra el suyo.",
-      target: () => $("#session-head .stats"),
+      text: "Arriba de la lista, las consultas, la duración y los errores. El resumen cuenta cada servicio, las que siguen " +
+        "en curso y, como CloudWatch cobra por GB escaneado, su costo en dólares; cada consulta muestra el suyo.",
+      target: () => $("#sum-stats"),
       place: "bottom",
       async enter() {
         await showSession(CASE_ID);
         await done("cloudwatch");
+        selectCard(SUMMARY, { quiet: true });
       },
     },
     {
@@ -448,7 +455,7 @@ const onboarding = (() => {
       text: "Claude deja notas a medida que concluye. Las referencias a consultas se convierten en pills: ábrelas para ver " +
         "la tarjeta que respalda la frase sin perder tu lugar.",
       hint: "Pruébalo: pulsa una de las pills de la nota.",
-      target: () => $("#timeline .card.note"),
+      target: () => show($("#cards > .card.note:not(.slack-analysis)")),
       place: "bottom",
       async enter() {
         await showSession(CASE_ID);
@@ -460,22 +467,22 @@ const onboarding = (() => {
       id: "summary",
       kicker: "Respuesta",
       title: "El borrador para la card",
-      text: "La columna de resumen junta las conclusiones, el borrador y las fuentes consultadas. Copia el borrador para " +
-        "Jira: nunca se publica solo. «Copiar Markdown» se lleva la investigación completa.",
-      target: () => $("#summary:not([hidden])"),
-      place: "left",
+      text: "La conclusión queda fija al pie de la lista: cópiala para Jira o Slack, nunca se publica sola. El resumen " +
+        "junta las conclusiones, el borrador y las fuentes; «Copiar Markdown» se lleva la investigación completa.",
+      target: () => $("#conclusion:not([hidden])"),
+      place: "top",
       async enter() {
         await showSession(CASE_ID);
         await done("note");
-        play("draft");
+        await play("draft");
       },
     },
     {
       id: "filters",
       kicker: "Filtros",
       title: "Encuentra una tarjeta en segundos",
-      text: "Filtra el timeline por servicio, notas o errores, o busca texto dentro de la sesión. En la barra lateral, " +
-        "busca en todas las sesiones a la vez.",
+      text: "Filtra la lista por servicio, notas o las tuyas, o escribe en «/ filtrar» para buscar dentro de la sesión. " +
+        "Con ⌘K buscas en todas las sesiones a la vez. ↑ y ↓ recorren la lista.",
       target: () => $("#session-head .card-filters"),
       place: "bottom",
       async enter() {
@@ -488,11 +495,12 @@ const onboarding = (() => {
       title: "Pedidos del canal de soporte",
       text: "Con la vigilancia encendida, cada pedido nuevo del canal se analiza con la skill de triage y queda como una " +
         "sesión. Solo lee: nunca escribe en Slack.",
-      hint: "Mira cómo llega un pedido nuevo abajo.",
-      target: () => $("#slack-panel:not([hidden])"),
-      place: "right",
+      hint: "Mira cómo llega un pedido nuevo en las pestañas.",
+      target: () => $("#slack-pop:not([hidden]) #slack-panel:not([hidden])"),
+      place: "top",
       async enter() {
         await showSession(CASE_ID);
+        popovers.show($("#slack-pop"), $("#sb-slack"));
         play("slack");
       },
     },
@@ -502,9 +510,10 @@ const onboarding = (() => {
       title: "Un análisis listo para responder",
       text: "Categoría, hipótesis, qué falta y los pasos. Si no es de nuestro lado, trae una respuesta sugerida para " +
         "copiar al hilo; si hace falta escalar con una card, también lo dice.",
-      target: () => $("#timeline .slack-analysis"),
+      target: () => show($("#cards > .slack-analysis")),
       place: "left",
       async enter() {
+        popovers.hide();
         await play("slack");
         await showSession(SLACK_ID);
       },
@@ -513,10 +522,10 @@ const onboarding = (() => {
       id: "connections",
       kicker: "Conexiones",
       title: "Antes de investigar, revisa esto",
-      text: "OpenSearch, CloudWatch y MySQL con su estado real. Si algo falla, pasa el mouse para ver el detalle o revisa " +
-        "de nuevo con el botón.",
-      target: () => $("#conn-list")?.closest(".conn-panel"),
-      place: "right",
+      text: "Abajo a la izquierda, cada sistema con un punto de su estado real. Haz clic para ver el detalle de lo que " +
+        "falla, o revisa de nuevo con el botón de al lado.",
+      target: () => $("#conn-pop:not([hidden]) .conn-panel"),
+      place: "top",
       async enter() {
         connPanel.expand();
       },
@@ -531,6 +540,7 @@ const onboarding = (() => {
       target: () => $('.field[data-key="cloudwatch.max_cost_usd"]'),
       place: "bottom",
       async enter() {
+        popovers.hide();
         await goView("#/settings/guardas", () => $('.field[data-key="cloudwatch.max_cost_usd"]'));
       },
     },
@@ -551,7 +561,7 @@ const onboarding = (() => {
       kicker: "Skills",
       title: "Cómo investiga Claude",
       text: "Las skills le dicen al agente cómo encarar cada caso. Revisa cuáles están instaladas y su estado; un aviso en " +
-        "la barra lateral te dice si alguna necesita atención.",
+        "el ícono de Skills, a la izquierda, te dice si alguna necesita atención.",
       target: () => $(".skills-list"),
       place: "right",
       async enter() {

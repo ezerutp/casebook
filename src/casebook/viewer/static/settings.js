@@ -305,7 +305,7 @@ const settingsView = (() => {
       draft = {};
       render();
       flashSaved();
-      if (typeof slackPanel !== "undefined") slackPanel.refresh(); // el toggle de la barra lateral
+      if (typeof slackPanel !== "undefined") slackPanel.refresh(); // el toggle del panel de Slack (barra de estado)
       // "Abrir card" depende de jira.base_url.
       state.meta.jira_base_url = byKey("jira.base_url").running;
     } finally {
@@ -566,7 +566,7 @@ const settingsView = (() => {
   function appearance(el) {
     const row = document.createElement("div");
     row.className = "field";
-    row.innerHTML = `<div class="field-label"><div class="field-name">Tema</div><p class="field-help">“Sistema” sigue al modo claro u oscuro del sistema operativo.</p></div>
+    row.innerHTML = `<div class="field-label"><div class="field-name">Tema</div><p class="field-help">Por defecto, oscuro. “Sistema” sigue al modo claro u oscuro del sistema operativo.</p></div>
       <div class="field-control"><div class="segmented" role="group" aria-label="Tema"></div></div>`;
     const seg = $(".segmented", row);
     const options = [["system", "Sistema"], ["light", "Claro"], ["dark", "Oscuro"]];
@@ -577,8 +577,7 @@ const settingsView = (() => {
       b.textContent = label;
       b.addEventListener("click", () => {
         try {
-          if (value === "system") localStorage.removeItem(THEME_KEY);
-          else localStorage.setItem(THEME_KEY, value);
+          localStorage.setItem(THEME_KEY, value);
         } catch {
           // sin almacenamiento: el tema vale solo hasta recargar
         }
@@ -604,7 +603,7 @@ const settingsView = (() => {
     el.append(row);
   }
 
-  // Otro control guardó estas claves (por ejemplo el toggle de Slack de la barra lateral): se toma la respuesta del
+  // Otro control guardó estas claves (por ejemplo el toggle del panel de Slack): se toma la respuesta del
   // servidor y se descarta lo que estuviera a medio editar en esas claves, que ya quedó viejo.
   function onExternalChange(body, keys) {
     if (!rendered) return;

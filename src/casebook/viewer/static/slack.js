@@ -1,4 +1,4 @@
-// Panel de Slack en la barra lateral: toggle de la vigilancia (slack.watch en config.toml), estado del vigilante y
+// Panel de Slack (popover de la barra de estado): toggle de la vigilancia (slack.watch en config.toml), estado del vigilante y
 // el análisis manual del último mensaje. El análisis de cada pedido queda como una sesión normal.
 
 const slackPanel = (() => {
@@ -19,6 +19,7 @@ const slackPanel = (() => {
 
   function render() {
     panel.hidden = false;
+    renderBar();
     toggle.setAttribute("aria-checked", String(st.enabled));
     // Lo que antes decía el panel con la vigilancia apagada ahora lo dice el interruptor al pasar el mouse.
     toggle.dataset.tip = `Vigilancia ${st.enabled ? "activa" : "apagada"}. Nunca escribe en Slack.`;
@@ -60,25 +61,18 @@ const slackPanel = (() => {
     return a;
   }
 
-  // Panel plegable como el de Conexiones. Plegado queda la cabecera con el interruptor y, si la vigilancia está
-  // activa, una luz que respira (del color de Slack y más rápida mientras analiza). Se recuerda en el navegador.
-  const fold = $("#slack-fold");
-  const FOLD_KEY = "casebook.slackPanelFolded";
-  $(".conn-chevron", fold).innerHTML = ICONS.chevron;
-  function setFolded(folded, remember) {
-    fold.setAttribute("aria-expanded", String(!folded));
-    $("#slack-body").hidden = folded;
-    panel.classList.toggle("collapsed", folded);
-    if (remember) {
-      try {
-        localStorage.setItem(FOLD_KEY, folded ? "1" : "0");
-      } catch {}
-    }
+  // En la barra de estado: «slack: vigilando», «slack: analizando…» o «slack: apagado»; el clic abre el panel.
+  const bar = $("#sb-slack");
+  bar.addEventListener("click", () => popovers.toggle($("#slack-pop"), bar));
+  function renderBar() {
+    bar.hidden = false;
+    const failing = st.enabled && (st.last_error || st.listener_error);
+    bar.dataset.state = st.analyzing ? "analyzing" : failing ? "fail" : st.enabled ? "watching" : "off";
+    $(".sb-slack-text", bar).textContent = st.analyzing ? "slack: analizando…"
+      : failing ? "slack: con problemas" : st.enabled ? "slack: vigilando" : "slack: apagado";
+    bar.dataset.tip = st.enabled ? `Vigilancia activa · ${st.today}/${st.max_per_day} análisis hoy. Nunca escribe en Slack.`
+      : "Vigilancia apagada. Clic: encenderla o analizar un mensaje.";
   }
-  fold.addEventListener("click", () => setFolded(fold.getAttribute("aria-expanded") === "true", true));
-  try {
-    setFolded(localStorage.getItem(FOLD_KEY) === "1", false);
-  } catch {}
 
   function renderLight() {
     const watching = !!st?.enabled;
