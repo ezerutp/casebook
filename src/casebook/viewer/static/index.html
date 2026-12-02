@@ -200,6 +200,7 @@
     <button class="sb-msum" id="sb-msum" aria-controls="conn-pop"><span class="sb-dot" aria-hidden="true"></span><span class="sb-msum-text">conexiones</span></button>
     <span class="sb-when"><span id="conn-when"></span><button class="icon-btn" id="recheck" data-tip="Revisar las conexiones ahora" aria-label="Revisar las conexiones ahora"></button></span>
     <span class="grow"></span>
+    <button class="sb-item sb-remote" id="sb-remote" aria-expanded="false" aria-controls="remote-pop" hidden><span class="sb-dot" aria-hidden="true"></span><span class="sb-remote-text">remoto</span><span class="sb-remote-state"></span></button>
     <button class="sb-item sb-slack" id="sb-slack" aria-expanded="false" aria-controls="slack-pop" hidden><span class="sb-dot" aria-hidden="true"></span><span class="sb-slack-text">slack</span></button>
     <label class="sb-item sb-follow" data-tip="Cuando empieza o se retoma una sesión (tuya o de un análisis de Slack), el visor salta a ella.&#10;Desmárcalo para quedarte en la que estás leyendo." data-tip-place="top"><input type="checkbox" id="follow" checked><span>seguir activa</span></label>
     <span class="sb-item sb-version"><span class="dot" id="conn" data-tip="Conexión en vivo con el servidor"></span><span id="version"></span></span>
@@ -213,6 +214,20 @@
       </div>
       <div class="conn-body" id="conn-body">
         <ul class="conn-list" id="conn-list"><li class="conn-empty">Sin chequeos todavía.</li></ul>
+      </div>
+    </section>
+  </div>
+
+  <div class="popover remote-pop" id="remote-pop" hidden>
+    <section class="conn-panel remote-panel" aria-labelledby="remote-title">
+      <div class="conn-head"><span class="conn-title" id="remote-title">Acceso remoto</span><span class="conn-when" id="remote-when"></span></div>
+      <p class="remote-status" id="remote-status" aria-live="polite"></p>
+      <div class="remote-link" id="remote-link" hidden><code></code></div>
+      <p class="remote-warn" id="remote-warn" hidden>El link lleva un token: trátalo como una contraseña. Vale en cualquier dispositivo hasta que lo apagues.</p>
+      <div class="remote-actions">
+        <button class="primary" id="remote-copy" hidden><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Copiar link</span></button>
+        <button class="danger" id="remote-stop" hidden>Apagar</button>
+        <button class="primary" id="remote-start" hidden><span class="btn-icon" data-icon="external" aria-hidden="true"></span><span>Encender</span></button>
       </div>
     </section>
   </div>

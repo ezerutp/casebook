@@ -16,11 +16,11 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import TextIO
 
 from . import doctor
-from .doctor import FAIL, OK, WARN, Check
+from .doctor import FAIL, INFO, OK, WARN, Check
 
 FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-MARKS = {OK: "✓", WARN: "!", FAIL: "✗"}
-COLORS = {OK: "32", WARN: "33", FAIL: "31"}
+MARKS = {OK: "✓", WARN: "!", FAIL: "✗", INFO: "○"}
+COLORS = {OK: "32", WARN: "33", FAIL: "31", INFO: "36"}
 NAME_WIDTH = 28
 
 
@@ -171,8 +171,10 @@ def brief_merge(checks: list[Check], name: str) -> Check:
 
 
 def summary(live: Live, checks: list[Check]) -> str:
-    counts = {s: sum(c.status == s for c in checks) for s in (OK, WARN, FAIL)}
+    counts = {s: sum(c.status == s for c in checks) for s in (OK, WARN, FAIL, INFO)}
     parts = [live.paint(COLORS[OK], f"✓ {counts[OK]} bien")]
+    if counts[INFO]:
+        parts.append(live.paint(COLORS[INFO], f"○ {counts[INFO]} {'opcional' if counts[INFO] == 1 else 'opcionales'} sin configurar"))
     if counts[WARN]:
         parts.append(live.paint(COLORS[WARN], f"! {counts[WARN]} {'aviso' if counts[WARN] == 1 else 'avisos'}"))
     parts.append(live.paint(COLORS[FAIL] if counts[FAIL] else "2", f"✗ {counts[FAIL]} con problemas"))

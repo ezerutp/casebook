@@ -151,7 +151,7 @@ def render(store: Store, session_id: int, max_rows: int = 20) -> str:
         out.append("")
 
     if health:
-        marks = {"ok": "✓", "warn": "!", "fail": "✗"}
+        marks = {"ok": "✓", "warn": "!", "fail": "✗", "info": "○"}
         out += ["**Conexiones al abrir la sesión**", ""]
         out += [f"- {marks.get(c['status'], '?')} `{c['name']}`: {c['detail']}" for c in health["payload"]["checks"]]
         out.append("")

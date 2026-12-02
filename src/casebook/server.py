@@ -47,7 +47,9 @@ rondas con consultas. El triage automático de Slack gestiona el cierre desde su
 Registra relaciones y referencias reutilizables con knowledge_record y evidencia; nunca datos de clientes.
 El ingeniero también puede correr consultas desde el visor (origin "manual") y fijar las clave. Cuando una
 respuesta traiga `engineer_activity`, tenlo en cuenta antes de seguir: son evidencia de la sesión, cítalas por
-query_id y no las repitas si ya responden la pregunta."""
+query_id y no las repitas si ya responden la pregunta.
+El visor remoto (remote_start) deja seguir la investigación desde internet: enciéndelo solo si el usuario lo pide y
+apágalo (remote_stop) solo si lo pide; no vence solo. Pásale el link tal cual: lleva un token y vale como contraseña."""
 # Una línea por tipo de fuente, solo si está configurada.
 SOURCE_INSTRUCTIONS = {
     "opensearch": "OpenSearch: usa os_mapping si falta conocimiento verificado del índice concreto, limita campos con "
@@ -120,6 +122,48 @@ def build(recorder: Recorder, viewer_url: str | None, cfg: Config | None = None)
             parts.append(viewer_hint(url, await open_viewer(url)))
         parts.append(_health_summary(health))
         return " ".join(parts)
+
+    async def remote_call(method: str, path: str, body: dict | None = None) -> dict:
+        """Las tools del remoto hablan con el proceso que sirve el visor: es el dueño del túnel."""
+        import httpx
+
+        if not viewer_url:
+            raise ToolError("no hay visor configurado")
+        try:
+            async with httpx.AsyncClient(timeout=60) as client:
+                r = await client.request(method, f"{viewer_url}{path}", json=body,
+                                         headers={"x-casebook-viewer": "1"})
+        except httpx.HTTPError:
+            raise ToolError(f"el visor no responde en {viewer_url}: ábrelo con `casebook start` y reintenta") from None
+        if r.status_code >= 400:
+            raise ToolError(r.json().get("detail", f"HTTP {r.status_code}") if r.headers.get("content-type", "")
+                            .startswith("application/json") else f"HTTP {r.status_code}")
+        return r.json()
+
+    def remote_text(st: dict) -> str:
+        if not st.get("active"):
+            return "Remoto apagado." + (f" Motivo: {st['error']}" if st.get("error") else "")
+        return (f"Remoto activo ({st['mode']}): {st['link']}\nEl link lleva un token: trátalo como una contraseña. "
+                "Sigue activo hasta que pidan apagarlo (remote_stop).")
+
+    if viewer_url:
+        @tool
+        async def remote_start(session_id: int | None = None) -> str:
+            """Enciende el visor remoto (Tailscale Serve o un túnel de cloudflared, con token) y devuelve el link, que abre la sesión
+            indicada o la activa. Si ya está encendido, devuelve el link vigente. Solo si el usuario lo pide."""
+            sid = session_id if session_id is not None else recorder.session_id
+            return remote_text(await remote_call("POST", "/api/remote/start", {"session_id": sid}))
+
+        @tool
+        async def remote_stop() -> str:
+            """Apaga el visor remoto: el link y las cookies dejan de valer. Solo si el usuario lo pide."""
+            return remote_text(await remote_call("POST", "/api/remote/stop"))
+
+        @tool
+        async def remote_status() -> str:
+            """Si el visor remoto está encendido, con su link, o por qué se apagó."""
+            sid = recorder.session_id
+            return remote_text(await remote_call("GET", f"/api/remote{f'?session_id={sid}' if sid else ''}"))
 
     def require_session(session_id: int) -> dict:
         session = recorder.store.get_session(session_id)
@@ -340,7 +384,7 @@ def _health_summary(health: list) -> str:
     from . import doctor
 
     worst: dict[str, object] = {}
-    rank = {doctor.OK: 0, doctor.WARN: 1, doctor.FAIL: 2}
+    rank = {doctor.OK: 0, doctor.INFO: 0, doctor.WARN: 1, doctor.FAIL: 2}
     for c in health:
         if c.name not in worst or rank[c.status] > rank[worst[c.name].status]:
             worst[c.name] = c

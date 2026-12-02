@@ -173,6 +173,15 @@ class Config:
     # Base de los links a las cards (por ejemplo https://<sitio>.atlassian.net/browse/). Sin valor, el visor no
     # muestra el botón "Abrir card" y el análisis de Slack le pide el sitio al conector de Atlassian.
     jira_base_url: str | None = None
+    # Visor remoto (remote.py): una segunda puerta local que pide token, publicada por Tailscale Serve (tailscale:
+    # solo tus dispositivos, URL fija) o por cloudflared (quick = URL al azar *.trycloudflare.com sin cuenta;
+    # named = túnel con nombre y dominio propio).
+    remote_mode: str = "tailscale"
+    remote_tunnel: str | None = None
+    remote_hostname: str | None = None
+    remote_port: int = 8766
+    remote_cloudflared: str = "cloudflared"
+    remote_tailscale: str = "tailscale"
     # CloudWatch: tope de costo por consulta (el max_cost_usd por defecto de cw_query) y ventana máxima.
     cw_max_cost_usd: float = 0.25
     cw_max_window_days: int = 7
@@ -380,6 +389,12 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("viewer.auto_open", "viewer_auto_open", bool),
     Setting("viewer.approval_timeout_s", "approval_timeout_s", float, 10, 900),
     Setting("jira.base_url", "jira_base_url", str, optional=True),
+    Setting("remote.mode", "remote_mode", str, choices=("tailscale", "quick", "named")),
+    Setting("remote.tunnel", "remote_tunnel", str, optional=True),
+    Setting("remote.hostname", "remote_hostname", str, optional=True),
+    Setting("remote.port", "remote_port", int, 1024, 65535),
+    Setting("remote.cloudflared", "remote_cloudflared", str),
+    Setting("remote.tailscale", "remote_tailscale", str),
     Setting("cloudwatch.max_cost_usd", "cw_max_cost_usd", float, 0.01, 5),
     Setting("cloudwatch.max_window_days", "cw_max_window_days", int, 1, 30),
     Setting("opensearch.max_size", "os_max_size", int, 1, 10_000),

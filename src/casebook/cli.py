@@ -675,6 +675,42 @@ def cmd_knowledge(args: argparse.Namespace) -> int:
         store.close()
 
 
+def cmd_remote(args: argparse.Namespace) -> int:
+    """Enciende, apaga o muestra el visor remoto. El túnel vive en el proceso que sirve el visor: se le pide a él."""
+    import httpx
+
+    cfg = config.load()
+    url = f"http://{cfg.viewer_host}:{cfg.viewer_port}"
+    if not isinstance(_viewer_state(url), dict):
+        print("error: no hay un visor corriendo. Ábrelo con `casebook start` (o desde Claude Code) y reintenta.",
+              file=sys.stderr)
+        return 1
+    method, path, body = {
+        "start": ("POST", "/api/remote/start", {"session_id": args.session}),
+        "stop": ("POST", "/api/remote/stop", None),
+        "status": ("GET", "/api/remote" + (f"?session_id={args.session}" if args.session else ""), None),
+    }[args.action]
+    try:
+        r = httpx.request(method, url + path, json=body, headers={"x-casebook-viewer": "1"}, timeout=60)
+    except httpx.HTTPError as exc:
+        print(f"error: el visor no respondió ({exc})", file=sys.stderr)
+        return 1
+    if r.status_code >= 400:
+        try:
+            detail = r.json().get("detail")
+        except ValueError:
+            detail = None
+        print(f"error: {detail or f'HTTP {r.status_code}'}", file=sys.stderr)
+        return 1
+    st = r.json()
+    if not st.get("active"):
+        print("Remoto apagado." + (f" Motivo: {st['error']}" if st.get("error") else ""))
+        return 0
+    print(f"Remoto activo ({st['mode']}): {st['link']}")
+    print("El link lleva un token: trátalo como una contraseña. Se apaga con `casebook remote stop`.")
+    return 0
+
+
 def cmd_demo(args: argparse.Namespace) -> int:
     """Escribe una sesión de ejemplo, de a poco, para probar el visor en vivo sin backends."""
     from .events import Recorder
@@ -823,6 +859,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--branch", help="pull/push: otra rama en vez de la que declara el pack")
     p.add_argument("-y", "--yes", action="store_true", help="push: sin preguntar")
     p.set_defaults(func=cmd_knowledge)
+
+    p = sub.add_parser("remote", help="visor remoto por Tailscale o cloudflared: start (da el link), stop, status")
+    p.add_argument("action", choices=["start", "stop", "status"])
+    p.add_argument("--session", type=int, help="sesión que abre el link")
+    p.set_defaults(func=cmd_remote)
 
     p = sub.add_parser("demo", help="escribe una sesión de ejemplo para probar el visor")
     p.add_argument("--fast", action="store_true")
