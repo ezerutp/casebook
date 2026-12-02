@@ -500,12 +500,15 @@ body[data-view="sessions"] main { overflow: hidden; display: flex; flex-directio
 .head-stats .bad { color: var(--fail); }
 .link-plain { border: 0; background: none; padding: 0; border-radius: 3px; cursor: pointer; text-align: left; }
 .link-plain:hover { background: none; color: var(--text); }
-.head-sub .sub { margin: 0; color: var(--muted); font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.session-actions { display: flex; align-items: center; gap: 2px; }
+.head-sub { flex-wrap: wrap; row-gap: 6px; }
+.head-sub .sub { margin: 0; color: var(--muted); font-size: 13px; flex: 1 1 140px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.head-sub > .grow { display: none; }
+.session-actions { display: flex; align-items: center; gap: 2px; flex: none; margin-left: auto; }
 .session-actions .icon-btn { width: 24px; height: 24px; padding: 4px; color: var(--muted); border-radius: 5px; }
 .session-actions .icon-btn svg { width: 14px; height: 14px; }
 .session-actions .icon-btn[aria-pressed="true"] { color: var(--accent); background: var(--surface-2); }
-.session-id { font: 11px var(--mono); color: var(--muted); padding: 0 4px; }
+.session-id { font: 11px var(--mono); color: var(--muted); padding: 0 4px; white-space: nowrap; }
+.loop-control { flex: none; }
 .loop-control:empty { display: none; }
 
 .filter-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -1377,7 +1380,7 @@ tr:hover td { background: var(--code-bg); }
 @media (prefers-reduced-motion: reduce) { .tip, .tip.open { transform: none; } }
 
 /* Loop: en la segunda línea de la cabecera del caso. */
-.loop-pill { display:flex; align-items:center; gap:6px; border:1px solid var(--border); border-radius:999px; padding:1px 4px 1px 8px; font:11px var(--mono); color:var(--muted); background:var(--panel); }
+.loop-pill { display:flex; align-items:center; gap:6px; white-space:nowrap; border:1px solid var(--border); border-radius:999px; padding:1px 4px 1px 8px; font:11px var(--mono); color:var(--muted); background:var(--panel); }
 .loop-pill.enabled { color:var(--accent); background:var(--accent-soft); border-color:var(--accent); }
 .loop-pill .svc-icon, .loop-pill svg { width:14px; height:14px; }
 .loop-pill .switch { margin:0; flex-shrink:0; }
