@@ -754,6 +754,7 @@ function resetSessionState() {
 async function openSession(id) {
   if (cardModal.open) cardModal.close();
   state.current = id;
+  syncTitle();
   resetSessionState();
   threadCheck.reset();
   $("#timeline").replaceChildren();
@@ -919,6 +920,7 @@ function renderHead() {
   // Título: la card (SUP-42) y debajo el nombre; sin card, el nombre y debajo cuándo se abrió.
   const card = session.card && session.card !== session.name ? session.card : null;
   $(".title", head).textContent = card || session.name;
+  syncTitle();
   const opened = `abierta ${dateFmt.format(new Date(session.created_at))}`;
   const last = state.lastTs ? ` · última actividad ${relTime(state.lastTs)}` : "";
   $(".sub", head).textContent = card ? session.name : `${opened}${last}`;
@@ -2382,6 +2384,12 @@ function showView(view) {
   document.querySelectorAll(".nav-item").forEach((a) =>
     a.dataset.view === view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")
   );
+  syncTitle();
+}
+
+// El título de la pestaña: la vista, o el caso abierto (cambia al pasar a otro caso o al renombrarlo).
+function syncTitle() {
+  const view = currentView();
   const titles = { knowledge: "Conocimiento · ", settings: "Ajustes · ", skills: "Skills · " };
   const session = view === "sessions" ? currentSession() : null;
   document.title = `${titles[view] || (session ? `${session.card || session.name} · ` : "")}casebook`;
