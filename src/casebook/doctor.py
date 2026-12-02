@@ -380,6 +380,29 @@ def prereq_steps(cfg: Config) -> list[tuple[str, Callable[[], list[Check]]]]:
                                 "cloudflared-tunnel"))
         return checks
 
+    def tailscale() -> list[Check]:
+        """Lo que usa el visor remoto por defecto. Opcional: sin Tailscale solo se avisa si el modo es tailscale."""
+        import json
+        import subprocess
+
+        exe = shutil.which(cfg.remote_tailscale)
+        if not exe:
+            status = WARN if cfg.remote_mode == "tailscale" else OK
+            return [Check(name, status, "tailscale no instalado: el visor remoto lo usa por defecto "
+                          "(https://tailscale.com/download, o remote.mode = quick)" if status == WARN else
+                          "tailscale no instalado (solo hace falta para el visor remoto)", "Sistema", "tailscale")]
+        try:
+            out = subprocess.run([exe, "status", "--json"], capture_output=True, text=True, timeout=15)
+            st = json.loads(out.stdout) if out.returncode == 0 else {}
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            st = {}
+        host = (st.get("Self") or {}).get("DNSName", "").rstrip(".")
+        if st.get("BackendState") == "Running" and host:
+            return [Check(name, OK, f"visor remoto en https://{host} (solo tu tailnet)", "Sistema", "tailscale")]
+        state = st.get("BackendState") or "sin respuesta"
+        return [Check(name, WARN if cfg.remote_mode == "tailscale" else OK,
+                      f"tailscale instalado pero no conectado ({state}): `tailscale up`", "Sistema", "tailscale")]
+
     return [
         ("fuentes configuradas", sources),
         ("hosts en ~/.ssh/config", ssh_hosts),
@@ -388,5 +411,6 @@ def prereq_steps(cfg: Config) -> list[tuple[str, Callable[[], list[Check]]]]:
         ("alias de la shell", aliases),
         ("extensión de Chrome", lambda: [check_extension()]),
         ("keyring", keyring_backend),
+        ("tailscale (visor remoto)", tailscale),
         ("cloudflared (visor remoto)", cloudflared),
     ]

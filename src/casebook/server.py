@@ -149,7 +149,7 @@ def build(recorder: Recorder, viewer_url: str | None, cfg: Config | None = None)
     if viewer_url:
         @tool
         async def remote_start(session_id: int | None = None) -> str:
-            """Enciende el visor remoto (un túnel de cloudflared con token) y devuelve el link, que abre la sesión
+            """Enciende el visor remoto (Tailscale Serve o un túnel de cloudflared, con token) y devuelve el link, que abre la sesión
             indicada o la activa. Si ya está encendido, devuelve el link vigente. Solo si el usuario lo pide."""
             sid = session_id if session_id is not None else recorder.session_id
             return remote_text(await remote_call("POST", "/api/remote/start", {"session_id": sid}))

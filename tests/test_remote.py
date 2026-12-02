@@ -1,9 +1,11 @@
 """Visor remoto: la puerta con token, el ciclo de encendido y la lectura de cloudflared (con uno falso)."""
 
 import asyncio
+import json
 import socket
 import stat
 import sys
+import time
 
 import httpx
 import pytest
@@ -38,6 +40,7 @@ QUICK = ("print('INF Requesting new quick Tunnel on trycloudflare.com...', file=
 @pytest.fixture
 def setup(tmp_path):
     def make(body=QUICK, **cfg_kw):
+        cfg_kw.setdefault("remote_mode", "quick")
         cfg = Config(remote_port=free_port(), remote_cloudflared=fake_cloudflared(tmp_path, body), **cfg_kw)
         store = Store(tmp_path / "t.db")
         app = create_app(store, cfg)
@@ -220,12 +223,12 @@ def test_doctor_cloudflared(tmp_path):
             pytest.skip("sin ssh en esta máquina: doctor corta antes")
         return steps["cloudflared (visor remoto)"]()
 
-    (c,) = check(remote_cloudflared=str(tmp_path / "no-existe"))
+    (c,) = check(remote_cloudflared=str(tmp_path / "no-existe"), remote_mode="quick")
     assert c.status == doctor.OK and "solo hace falta para el visor remoto" in c.detail
     (c,) = check(remote_cloudflared=str(tmp_path / "no-existe"), remote_mode="named", remote_tunnel="casebook")
     assert c.status == doctor.FAIL and "casebook" in c.detail
     fake = fake_cloudflared(tmp_path, "print('cloudflared version 2026.11.0')")
-    (c,) = check(remote_cloudflared=fake)
+    (c,) = check(remote_cloudflared=fake, remote_mode="quick")
     assert c.status == doctor.OK and "2026.11.0" in c.detail
 
 
@@ -259,3 +262,127 @@ def test_motivo_sin_hora_ni_nivel(setup):
     app, remote, _ = setup(body)
     with pytest.raises(RemoteError, match=r"código 1\) sin abrir el túnel\. Dijo: failed to dial edge: i/o timeout$"):
         run(remote.start())
+
+
+# --- Tailscale Serve ---------------------------------------------------------------------------------------------
+
+def fake_tailscale(tmp_path, state="Running", serve="ok", served=None):
+    """Un tailscale de mentira: status y serve como el real; anota cada llamada en calls.txt."""
+    calls = tmp_path / "calls.txt"
+    path = tmp_path / "tailscale"
+    path.write_text(f"""#!{sys.executable}
+import json, sys, time
+args = sys.argv[1:]
+open({str(calls)!r}, "a").write(" ".join(args) + "\\n")
+if args[:2] == ["status", "--json"]:
+    print(json.dumps({{"BackendState": {state!r}, "Self": {{"DNSName": "mi-pc.tail1234.ts.net."}}}}))
+elif args[:3] == ["serve", "status", "--json"]:
+    print(json.dumps({json.dumps(served or {})}))
+elif args[:2] == ["serve", "--bg"]:
+    mode = {serve!r}
+    if mode == "enable":
+        print("Serve is not enabled on your tailnet.\\nTo enable, visit:\\n\\n  https://login.tailscale.com/f/serve?node=abc", flush=True)
+        time.sleep(60)
+    elif mode == "denied":
+        print("Access denied: serve config denied", file=sys.stderr); sys.exit(1)
+    else:
+        print("Available within your tailnet:\\n\\nhttps://mi-pc.tail1234.ts.net/\\n|-- proxy " + args[-1])
+elif args[:2] == ["serve", "--https=443"] and args[-1] == "off":
+    pass
+""")
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return str(path), calls
+
+
+def test_tailscale_es_el_predeterminado():
+    assert Config().remote_mode == "tailscale"
+
+
+def test_tailscale_enciende_y_apaga(setup, tmp_path):
+    exe, calls = fake_tailscale(tmp_path)
+    app, remote, port = setup(remote_mode="tailscale", remote_tailscale=exe)
+
+    async def go():
+        st = await remote.start(session_id=5)
+        assert st["active"] and st["mode"] == "tailscale" and st["url"] == "https://mi-pc.tail1234.ts.net"
+        assert st["link"].startswith("https://mi-pc.tail1234.ts.net/r/") and st["link"].endswith("?s=5")
+        assert f"serve --bg --yes --https=443 http://127.0.0.1:{port}" in calls.read_text()
+        # La puerta con token es la misma; y sin X-Forwarded-Proto, aprobar desde el remoto pasa el chequeo de Origin.
+        token = st["link"].split("/r/")[1].split("?")[0]
+        host = "mi-pc.tail1234.ts.net"
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as c:
+            assert (await c.get("/api/state")).status_code == 401
+            r = await c.get(f"/r/{token}")
+            value = r.headers["set-cookie"].split(";")[0].split("=", 1)[1]
+            r = await c.post("/api/queries/nada/approval", json={"approve": True}, headers={
+                "host": host, "origin": f"https://{host}", "x-casebook-viewer": "1", "cookie": f"{COOKIE}={value}"})
+            assert r.status_code != 403, r.text
+        await remote.stop()
+        assert calls.read_text().strip().endswith("serve --https=443 off")
+        assert not remote.status()["active"]
+        # Encender de nuevo no tiene límite: otro serve, otro token.
+        again = await remote.start()
+        assert again["active"] and again["link"] != st["link"]
+        await remote.stop()
+
+    run(go())
+
+
+def test_tailscale_sin_sesion(setup, tmp_path):
+    exe, _ = fake_tailscale(tmp_path, state="NeedsLogin")
+    app, remote, port = setup(remote_mode="tailscale", remote_tailscale=exe)
+    with pytest.raises(RemoteError, match="NeedsLogin.*tailscale up"):
+        run(remote.start())
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", port))  # la puerta remota quedó cerrada
+
+
+def test_tailscale_serve_sin_habilitar(setup, tmp_path):
+    """El serve espera a que lo habilites en el navegador: se corta al ver el link, sin esperar el timeout."""
+    exe, calls = fake_tailscale(tmp_path, serve="enable")
+    app, remote, _ = setup(remote_mode="tailscale", remote_tailscale=exe)
+    started = time.monotonic()
+    with pytest.raises(RemoteError, match=r"no está habilitado.*https://login\.tailscale\.com/f/serve\?node=abc"):
+        run(remote.start())
+    assert time.monotonic() - started < 10
+    assert calls.read_text().strip().endswith("serve --https=443 off")  # no queda nada a medias
+
+
+def test_tailscale_sin_permiso(setup, tmp_path):
+    exe, _ = fake_tailscale(tmp_path, serve="denied")
+    app, remote, _ = setup(remote_mode="tailscale", remote_tailscale=exe)
+    with pytest.raises(RemoteError, match="--operator"):
+        run(remote.start())
+
+
+def test_tailscale_no_pisa_otro_serve(setup, tmp_path):
+    served = {"Web": {"mi-pc.tail1234.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}}
+    exe, calls = fake_tailscale(tmp_path, served=served)
+    app, remote, _ = setup(remote_mode="tailscale", remote_tailscale=exe)
+    with pytest.raises(RemoteError, match="ya sirve otra cosa"):
+        run(remote.start())
+    assert "serve --bg" not in calls.read_text() and "off" not in calls.read_text()
+
+
+def test_tailscale_no_instalado(setup, tmp_path):
+    app, remote, _ = setup(remote_mode="tailscale", remote_tailscale=str(tmp_path / "no-existe"))
+    with pytest.raises(RemoteError, match="no encuentro tailscale.*remote.mode a quick"):
+        run(remote.start())
+
+
+def test_doctor_tailscale(tmp_path):
+    from casebook import doctor
+
+    def check(**kw):
+        steps = dict(doctor.prereq_steps(Config(**kw)))
+        if "tailscale (visor remoto)" not in steps:
+            pytest.skip("sin ssh en esta máquina: doctor corta antes")
+        return steps["tailscale (visor remoto)"]()
+
+    (c,) = check(remote_tailscale=str(tmp_path / "no-existe"))
+    assert c.status == doctor.WARN and "por defecto" in c.detail
+    (c,) = check(remote_tailscale=str(tmp_path / "no-existe"), remote_mode="quick")
+    assert c.status == doctor.OK
+    exe, _ = fake_tailscale(tmp_path)
+    (c,) = check(remote_tailscale=exe)
+    assert c.status == doctor.OK and "https://mi-pc.tail1234.ts.net" in c.detail

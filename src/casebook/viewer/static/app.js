@@ -2552,12 +2552,15 @@ const remoteView = (() => {
     $(".sb-remote-state", bar).textContent = st.active ? ": activo" : ": apagado";
     bar.dataset.tip = st.active ? `Visor remoto encendido (${st.mode}). Clic: link y apagar.` : st.error || "";
     $("#remote-status").textContent = st.active
-      ? `Encendido (${st.mode === "named" ? "túnel con nombre" : "quick tunnel"}) en ${st.url}.`
+      ? `Encendido (${{tailscale: "Tailscale, solo tus dispositivos", named: "túnel con nombre"}[st.mode] || "quick tunnel"}) en ${st.url}.`
       : st.error ? `Apagado: ${st.error}` : "Apagado.";
     $("#remote-when").textContent = st.active && st.since ? relTime(st.since * 1000) : "";
     $("#remote-link").hidden = $("#remote-warn").hidden = $("#remote-copy").hidden = $("#remote-stop").hidden = !st.active;
     $("#remote-start").hidden = st.active;
     if (st.active) $("#remote-link code").textContent = st.link;
+    $("#remote-warn").textContent = st.mode === "tailscale"
+      ? "El link lleva un token: trátalo como una contraseña. Abre solo en tus dispositivos con Tailscale, hasta que lo apagues."
+      : "El link lleva un token: trátalo como una contraseña. Vale en cualquier dispositivo hasta que lo apagues.";
   }
 
   async function start() {

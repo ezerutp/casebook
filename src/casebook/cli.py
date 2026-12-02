@@ -860,7 +860,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-y", "--yes", action="store_true", help="push: sin preguntar")
     p.set_defaults(func=cmd_knowledge)
 
-    p = sub.add_parser("remote", help="visor remoto por un túnel de cloudflared: start (da el link), stop, status")
+    p = sub.add_parser("remote", help="visor remoto por Tailscale o cloudflared: start (da el link), stop, status")
     p.add_argument("action", choices=["start", "stop", "status"])
     p.add_argument("--session", type=int, help="sesión que abre el link")
     p.set_defaults(func=cmd_remote)

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import re
 import secrets
@@ -36,6 +37,9 @@ QUICK_URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 # cloudflared avisa así cuando el túnel con nombre ya tiene una conexión con Cloudflare.
 NAMED_READY = re.compile(r"Registered tunnel connection|Connection [0-9a-f-]+ registered", re.I)
 START_TIMEOUT_S = 40.0
+# Tailscale Serve: el link que pide habilitarlo en la tailnet, y los permisos de un usuario que no es operador.
+TS_ENABLE_URL = re.compile(r"https://login\.tailscale\.com/\S+")
+TS_DENIED = re.compile(r"access denied|permission denied|operator", re.I)
 SERVER_START_TIMEOUT_S = 5.0
 STOP_TIMEOUT_S = 5.0
 LOG_LINES = 30
@@ -68,7 +72,9 @@ class RemoteGate:
             return await _deny(scope, send)
         if self.remote.check_cookie(_cookie(scope)):
             # Marca para el visor: el SSE de una pestaña remota termina cuando se apaga el remoto.
-            scope = {**scope, "casebook_remote": True}
+            # Afuera siempre es https (cloudflared o Tailscale): así el chequeo de Origin no depende de que el proxy
+            # mande X-Forwarded-Proto.
+            scope = {**scope, "casebook_remote": True, "scheme": "https" if scope["type"] == "http" else "wss"}
             return await self.app(scope, receive, send)
         return await _deny(scope, send)
 
@@ -138,6 +144,39 @@ def _port_free(port: int) -> bool:
             return False
 
 
+async def _run(args: list[str], timeout: float, stop_on: re.Pattern | None = None) -> tuple[int, str]:
+    """Corre un comando y devuelve (código, salida). Si la salida muestra `stop_on` (un link que espera a que el
+    usuario haga algo en el navegador), lo corta: sería esperar hasta el timeout."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *args, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT, preexec_fn=_die_with_parent)
+    except OSError as exc:
+        return 127, str(exc)
+    lines: list[str] = []
+
+    async def read() -> None:
+        assert proc.stdout is not None
+        async for raw in proc.stdout:
+            lines.append(raw.decode(errors="replace"))
+            if stop_on is not None and stop_on.search(lines[-1]):
+                return
+
+    try:
+        await asyncio.wait_for(read(), timeout)
+    except asyncio.TimeoutError:
+        lines.append(f"\nsin respuesta en {timeout:.0f} s")
+    if proc.returncode is None:
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(proc.wait(), 0.5 if stop_on is None else 0)
+    if proc.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        await proc.wait()
+        return proc.returncode if proc.returncode not in (None, 0) else -9, "".join(lines)
+    return proc.returncode, "".join(lines)
+
+
 def _die_with_parent() -> None:
     """En Linux, cloudflared recibe SIGTERM si muere el proceso que sirve el visor (aunque sea con kill -9)."""
     if sys.platform.startswith("linux"):
@@ -166,6 +205,7 @@ class Remote:
         self._watch_task: asyncio.Task | None = None
         self._log: deque[str] = deque(maxlen=LOG_LINES)
         self._lock = asyncio.Lock()
+        self._ts_exe: str | None = None  # tailscale serve encendido por nosotros: se apaga en _teardown
 
     # --- token y cookies -------------------------------------------------------------------------------------
 
@@ -205,8 +245,13 @@ class Remote:
             mode, port = self.cfg.remote_mode, self.cfg.remote_port
             if mode == "named" and not (self.cfg.remote_tunnel and self.cfg.remote_hostname):
                 raise RemoteError("el modo named necesita remote.tunnel y remote.hostname (Ajustes → Acceso remoto)")
-            exe = shutil.which(self.cfg.remote_cloudflared)
-            if not exe:
+            if mode == "tailscale":
+                exe = shutil.which(self.cfg.remote_tailscale)
+                if not exe:
+                    raise RemoteError(f"no encuentro tailscale ({self.cfg.remote_tailscale}). Instálalo "
+                                      "(https://tailscale.com/download), inicia sesión con `tailscale up` o cambia "
+                                      "remote.mode a quick en Ajustes → Acceso remoto")
+            elif not (exe := shutil.which(self.cfg.remote_cloudflared)):
                 raise RemoteError(f"no encuentro cloudflared ({self.cfg.remote_cloudflared}). Instálalo "
                                   "(https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/"
                                   "downloads/) o pon su ruta en Ajustes → Acceso remoto")
@@ -218,7 +263,10 @@ class Remote:
             self._log.clear()
             try:
                 await self._serve(port)
-                self.url = await self._tunnel(exe, mode, port)
+                if mode == "tailscale":
+                    self.url = await self._tailscale_on(exe, port)
+                else:
+                    self.url = await self._tunnel(exe, mode, port)
             except BaseException:
                 await self._teardown()
                 raise
@@ -263,6 +311,42 @@ class Remote:
             return await asyncio.wait_for(asyncio.shield(ready), START_TIMEOUT_S)
         except asyncio.TimeoutError:
             raise RemoteError(f"cloudflared no dio la URL del túnel en {START_TIMEOUT_S:.0f} s. {self._tail()}") from None
+
+    async def _tailscale_on(self, exe: str, port: int) -> str:
+        """Tailscale Serve publica la puerta remota en https://<máquina>.<tailnet>.ts.net, solo para tu tailnet.
+        No queda un proceso nuestro: lo sirve tailscaled hasta que se apaga con `serve --https=443 off`."""
+        code, out = await _run([exe, "status", "--json"], 15)
+        try:
+            st = json.loads(out) if code == 0 else {}
+        except ValueError:
+            st = {}
+        if st.get("BackendState") != "Running":
+            why = st.get("BackendState") or out.strip().splitlines()[-1:] or ["sin respuesta"]
+            raise RemoteError(f"Tailscale no está conectado ({why if isinstance(why, str) else why[0]}): "
+                              "corre `tailscale up` e inicia sesión")
+        host = (st.get("Self") or {}).get("DNSName", "").rstrip(".")
+        if not host:
+            raise RemoteError("Tailscale no le dio nombre a esta máquina: activa MagicDNS en la consola de Tailscale")
+        target = f"http://127.0.0.1:{port}"
+        code, out = await _run([exe, "serve", "status", "--json"], 15)
+        with contextlib.suppress(ValueError, AttributeError):
+            served = (json.loads(out or "{}").get("Web") or {}).get(f"{host}:443", {}).get("Handlers", {})
+            other = {path: h.get("Proxy") for path, h in served.items() if h.get("Proxy") != target}
+            if other:
+                raise RemoteError(f"https://{host} ya sirve otra cosa ({other}): `tailscale serve status`")
+        self._ts_exe = exe
+        code, out = await _run([exe, "serve", "--bg", "--yes", "--https=443", target], START_TIMEOUT_S,
+                               stop_on=TS_ENABLE_URL)
+        if (m := TS_ENABLE_URL.search(out)) and code != 0:
+            raise RemoteError(f"Tailscale Serve no está habilitado en tu tailnet: actívalo en {m.group(0)} "
+                              "y vuelve a encender")
+        if code != 0:
+            last = (out.strip().splitlines() or ["sin detalle"])[-1]
+            if TS_DENIED.search(out):
+                raise RemoteError(f"Tailscale no deja a tu usuario publicar ({last}): corre una vez "
+                                  "`sudo tailscale set --operator=$USER`")
+            raise RemoteError(f"`tailscale serve` falló (código {code}): {last}")
+        return f"https://{host}"
 
     async def _drain(self, proc: asyncio.subprocess.Process, mode: str, ready: asyncio.Future) -> None:
         """Lee la salida de cloudflared: la URL (o el aviso de conexión) y lo último, para explicar un fallo.
@@ -315,6 +399,11 @@ class Remote:
         self._token = None
         self._cookies = set()
         self.url = self.mode = self.since = None
+        ts, self._ts_exe = self._ts_exe, None
+        if ts:
+            code, out = await _run([ts, "serve", "--https=443", "off"], STOP_TIMEOUT_S * 2)
+            if code != 0:
+                log.warning("no pude apagar tailscale serve (código %s): %s", code, out.strip()[-300:])
         proc, self._proc = self._proc, None
         if kill and proc is not None and proc.returncode is None:
             with contextlib.suppress(ProcessLookupError):

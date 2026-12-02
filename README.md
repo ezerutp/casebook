@@ -113,7 +113,7 @@ En modo desarrollo no hacen falta: basta `git pull`.
 | `casebook pack init <carpeta> \| build <carpeta> \| export` | Arma un pack de ejemplo, el zip para compartir, o exporta tu configuración como pack (`--name`, `--version`, `-o`) |
 | `casebook extension [install \| uninstall] [--no-abrir]` | Registra o quita el native host de la extensión de Chrome |
 | `casebook export [sesión] [-o archivo\|-] [--rows N]` | Exporta una sesión a Markdown (por defecto la más reciente) |
-| `casebook remote start\|stop\|status` | Visor remoto por un túnel de cloudflared, con link y token |
+| `casebook remote start\|stop\|status` | Visor remoto por Tailscale (por defecto) o cloudflared, con link y token |
 | `casebook demo [--fast]` | Escribe una sesión de ejemplo para probar el visor |
 | `casebook mcp` | El servidor MCP por stdio; lo levanta el agente |
 
