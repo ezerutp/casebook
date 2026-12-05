@@ -135,9 +135,10 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
 
     @app.middleware("http")
     async def no_stale_assets(request: Request, call_next):
-        # El visor se actualiza junto con el paquete: que el navegador revalide siempre HTML, JS y CSS.
+        # El visor se actualiza junto con el paquete: que el navegador revalide siempre HTML, JS y CSS (y el service
+        # worker y el manifest de la app instalada).
         response = await call_next(request)
-        if request.url.path == "/" or request.url.path.startswith("/static/"):
+        if request.url.path in ("/", "/sw.js", "/manifest.webmanifest") or request.url.path.startswith("/static/"):
             response.headers["cache-control"] = "no-cache"
         return response
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -145,6 +146,15 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
         return FileResponse(STATIC / "index.html")
+
+    # La app instalada (PWA): el worker va en la raíz para que su alcance sea todo el visor.
+    @app.get("/sw.js", include_in_schema=False)
+    def service_worker() -> FileResponse:
+        return FileResponse(STATIC / "sw.js", media_type="text/javascript")
+
+    @app.get("/manifest.webmanifest", include_in_schema=False)
+    def manifest() -> FileResponse:
+        return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
 
     @app.get("/api/state")
     def state() -> dict:

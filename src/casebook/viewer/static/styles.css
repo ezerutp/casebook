@@ -2106,3 +2106,18 @@ html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
   .statusbar { overflow: hidden; }
   .sb-msum-text { overflow: hidden; text-overflow: ellipsis; }
 }
+
+/* --- app instalada (PWA): casebook apagado o sin acceso (pwa.js) ------------------------------------------------ */
+.down {
+  position: fixed; inset: 0; z-index: 1000;
+  display: grid; place-items: center;
+  padding: calc(24px + env(safe-area-inset-top, 0px)) 24px calc(24px + env(safe-area-inset-bottom, 0px));
+  background: var(--bg); color: var(--text);
+}
+.down[hidden] { display: none; }
+.down-card { max-width: 360px; text-align: center; display: grid; justify-items: center; gap: 12px; }
+.down-logo { width: 56px; height: 56px; margin-bottom: 4px; }
+.down h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+.down p { margin: 0; color: var(--muted); line-height: 1.5; text-wrap: pretty; }
+.down button { margin-top: 8px; min-height: 44px; padding: 0 20px; }
+.down .down-hint { font-size: 12px; min-height: 1.5em; }

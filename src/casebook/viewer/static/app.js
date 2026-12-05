@@ -2350,7 +2350,10 @@ function connect(after) {
     $("#conn").classList.add("live");
   });
   src.onopen = () => opened && $("#conn").classList.add("live");
-  src.onerror = () => $("#conn").classList.remove("live");
+  src.onerror = () => {
+    $("#conn").classList.remove("live");
+    void pwa.lost();
+  };
   src.onmessage = (msg) => handleStreamEvent(JSON.parse(msg.data));
 }
 
@@ -2364,6 +2367,7 @@ async function poll() {
       for (const ev of events) await handleStreamEvent(ev);
     } catch {
       conn.classList.remove("live");
+      void pwa.lost();
     }
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
@@ -3004,6 +3008,7 @@ $("#m-search").addEventListener("input", (e) => {
 
 (async function main() {
   fillIcons();
+  await pwa.waitForServer(); // desde afuera, si casebook está apagado: lo dice y espera a que vuelva
   // Se fija el cursor antes de cargar, así no se pierde nada entre la carga y la conexión SSE.
   // meta y health pueden faltar si el servidor es de una versión anterior (el estático se lee del disco).
   const optional = (url, fallback) => fetch(url).then((r) => (r.ok ? r.json() : fallback), () => fallback);
