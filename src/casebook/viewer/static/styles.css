@@ -1065,6 +1065,7 @@ tr:hover td { background: var(--code-bg); }
 .cmd code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmd .icon-btn { width: 20px; height: 20px; }
 .section-foot { display: flex; align-items: center; gap: 10px; padding: 12px 0 14px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12.5px; }
+.section-foot button { flex: none; white-space: nowrap; } /* el texto del lado se parte en líneas; el botón no */
 .ro-table { width: 100%; margin: 4px 0 14px; }
 .ro-table td { font-size: 12.5px; }
 .ro-list { display: grid; grid-template-columns: 160px 1fr; gap: 6px 12px; margin: 4px 0 16px; font-size: 13px; }
@@ -1152,8 +1153,13 @@ tr:hover td { background: var(--code-bg); }
   .field { flex-direction: column; align-items: stretch; gap: 10px; }
   .field-control { justify-content: flex-start; flex-wrap: wrap; }
   .text-input { width: 100%; }
-  .cred { grid-template-columns: 1fr auto; }
+  /* minmax(0, …) y min-width: 0: el detalle (una línea con «…») y el comando no ensanchan la fila más que la pantalla. */
+  .cred { grid-template-columns: minmax(0, 1fr) auto; }
+  .cred-name { min-width: 0; }
   .cred .cmd { grid-column: 1 / -1; }
+  /* Fuentes: un select toma el ancho de su opción más larga; en el celular, el de la pantalla. */
+  .sources-form label { grid-template-columns: minmax(0, 1fr); }
+  .sources-form :is(input, select) { width: 100%; min-width: 0; max-width: none; }
 }
 
 /* Conocimiento: misma estructura que Skills (lista lateral con su scroll y detalle); aquí solo lo propio. */

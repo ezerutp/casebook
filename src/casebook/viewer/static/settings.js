@@ -520,6 +520,7 @@ const settingsView = (() => {
       tr.append(td);
       tbody.append(tr);
     });
+    labelColumns($("table", el));
     if (!payload.writable) {
       $(".sources-add", el).hidden = true;
       return;
@@ -593,6 +594,12 @@ const settingsView = (() => {
     });
   }
 
+  // En el celular cada fila es una tarjeta y cada celda muestra el nombre de su columna (data-col, ver styles.css).
+  function labelColumns(table) {
+    const names = [...table.querySelectorAll("thead th")].map((th) => th.textContent);
+    table.querySelectorAll("tbody tr").forEach((tr) => [...tr.cells].forEach((td, i) => (td.dataset.col = names[i] || "")));
+  }
+
   function connections(el) {
     const ro = data.readonly;
     const table = document.createElement("div");
@@ -610,6 +617,7 @@ const settingsView = (() => {
         return tr;
       })
     );
+    labelColumns($("table", table));
     const dl = document.createElement("dl");
     dl.className = "ro-list";
     // Con una sola base o un solo CloudWatch no hace falta el nombre del entorno.
