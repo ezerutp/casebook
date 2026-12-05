@@ -16,7 +16,7 @@ puedes agregar a mano.
 | `session_list`, `session_search`, `session_read`, `session_resume` | Buscan y recuperan investigaciones guardadas; permiten continuar la misma sesión desde otro chat |
 | `knowledge_search`, `knowledge_read`, `knowledge_record`, `knowledge_invalidate` | Memoria técnica local compartida entre investigaciones; búsqueda por fuente, entorno y tema |
 | `jira_comment_draft`, `session_export` | Borrador de comentario para la card (no se publica) y export de la sesión a Markdown |
-| `remote_start`, `remote_stop`, `remote_status` | Visor remoto: un link con token para seguir la investigación desde el celular u otra máquina; solo si lo pides |
+| `remote_start`, `remote_stop`, `remote_status` | Visor remoto por Tailscale: un link fijo para seguir la investigación desde el celular u otra máquina; solo si lo pides |
 | `os_indices`, `os_mapping`, `os_count`, `os_search` | OpenSearch: directo (URL + usuario o API key) o vía la consola de Dashboards por túnel SSH |
 | `cw_log_groups`, `cw_estimate`, `cw_query`, `cw_context` | CloudWatch Logs Insights con un perfil de AWS (o el proveedor de un plugin) |
 | `db_tables`, `db_describe`, `db_select` | MySQL: la réplica de solo lectura, por túnel SSH, con EXPLAIN previo |
@@ -113,7 +113,7 @@ En modo desarrollo no hacen falta: basta `git pull`.
 | `casebook pack init <carpeta> \| build <carpeta> \| export` | Arma un pack de ejemplo, el zip para compartir, o exporta tu configuración como pack (`--name`, `--version`, `-o`) |
 | `casebook extension [install \| uninstall] [--no-abrir]` | Registra o quita el native host de la extensión de Chrome |
 | `casebook export [sesión] [-o archivo\|-] [--rows N]` | Exporta una sesión a Markdown (por defecto la más reciente) |
-| `casebook remote start\|stop\|status` | Visor remoto por Tailscale (por defecto) o cloudflared, con link y token |
+| `casebook remote start\|stop\|status` | Visor remoto por Tailscale: URL fija, solo tus dispositivos |
 | `casebook demo [--fast]` | Escribe una sesión de ejemplo para probar el visor |
 | `casebook mcp` | El servidor MCP por stdio; lo levanta el agente |
 

@@ -676,7 +676,7 @@ def cmd_knowledge(args: argparse.Namespace) -> int:
 
 
 def cmd_remote(args: argparse.Namespace) -> int:
-    """Enciende, apaga o muestra el visor remoto. El túnel vive en el proceso que sirve el visor: se le pide a él."""
+    """Enciende, apaga o muestra el visor remoto. El remoto vive en el proceso que sirve el visor: se le pide a él."""
     import httpx
 
     cfg = config.load()
@@ -706,8 +706,8 @@ def cmd_remote(args: argparse.Namespace) -> int:
     if not st.get("active"):
         print("Remoto apagado." + (f" Motivo: {st['error']}" if st.get("error") else ""))
         return 0
-    print(f"Remoto activo ({st['mode']}): {st['link']}")
-    print("El link lleva un token: trátalo como una contraseña. Se apaga con `casebook remote stop`.")
+    print(f"Remoto activo: {st['link']}")
+    print(f"Solo abre desde los dispositivos de Tailscale de {st['login']}. Se apaga con `casebook remote stop`.")
     return 0
 
 
@@ -860,7 +860,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-y", "--yes", action="store_true", help="push: sin preguntar")
     p.set_defaults(func=cmd_knowledge)
 
-    p = sub.add_parser("remote", help="visor remoto por Tailscale o cloudflared: start (da el link), stop, status")
+    p = sub.add_parser("remote", help="visor remoto por Tailscale: start (da el link), stop, status")
     p.add_argument("action", choices=["start", "stop", "status"])
     p.add_argument("--session", type=int, help="sesión que abre el link")
     p.set_defaults(func=cmd_remote)
