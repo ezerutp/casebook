@@ -24,6 +24,7 @@ const SHELL = [
   "/static/icon-192.png",
   "/static/icon-512.png",
   "/static/icon-maskable-512.png",
+  "/static/badge-96.png",
 ];
 // Si el servidor no responde en este tiempo (Tailscale sin conexión, por ejemplo), se usa la copia.
 const NETWORK_TIMEOUT_MS = 3000;
@@ -78,3 +79,37 @@ function withTimeout(promise, ms) {
     promise.then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
   });
 }
+
+// --- avisos al celular (Web Push): los manda el visor mientras el remoto está encendido (push.py) ---------------
+
+self.addEventListener("push", (event) => {
+  let msg = {};
+  try {
+    msg = event.data ? event.data.json() : {};
+  } catch {
+    msg = { body: event.data?.text() };
+  }
+  event.waitUntil(self.registration.showNotification(msg.title || "casebook", {
+    body: msg.body || "",
+    tag: msg.tag, // el mismo tag reemplaza al aviso anterior en vez de apilarlo
+    icon: "/static/icon-192.png",
+    badge: "/static/badge-96.png", // silueta monocroma: Android la pinta en la barra de estado
+    data: { url: msg.url || "/" },
+  }));
+});
+
+// Tocar el aviso abre la sesión: en la ventana del visor si ya hay una, o en una nueva.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = new URL(event.notification.data?.url || "/", self.location.origin).href;
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const win of wins) {
+      if (new URL(win.url).origin !== self.location.origin) continue;
+      await win.focus();
+      if ("navigate" in win) await win.navigate(url);
+      return;
+    }
+    await self.clients.openWindow(url);
+  })());
+});

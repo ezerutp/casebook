@@ -123,6 +123,7 @@ const settingsView = (() => {
     if (sec.id === "credenciales") credentials(el);
     if (sec.id === "conexiones") connections(el);
     if (sec.id === "apariencia") appearance(el);
+    if (sec.id === "remoto") pushNotifications(el);
     if (sec.id === "guia") guide(el);
     return el;
   }
@@ -659,6 +660,82 @@ const settingsView = (() => {
     });
     paint();
     el.append(row);
+  }
+
+  // --- avisos al celular (Web Push) ------------------------------------------------------------------------
+  // Se activan en el dispositivo que los recibe: la app instalada en el celular, entrando por el remoto. El
+  // servidor avisa de consultas que esperan aprobación y de investigaciones que terminaron (push.py).
+
+  function pushNotifications(el) {
+    const row = document.createElement("div");
+    row.className = "field";
+    row.innerHTML = `<div class="field-label"><div class="field-name">Avisos en este dispositivo</div><p class="field-help"></p></div>
+      <div class="field-control push-control"></div>`;
+    el.append(row);
+    void paintPush(row);
+  }
+
+  const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+
+  async function currentSubscription() {
+    const reg = await navigator.serviceWorker.getRegistration();
+    return reg ? reg.pushManager.getSubscription() : null;
+  }
+
+  async function paintPush(row, note = "") {
+    const help = $(".field-help", row);
+    const ctl = $(".push-control", row);
+    ctl.replaceChildren();
+    const info = await fetch("/api/push").then((r) => (r.ok ? r.json() : null), () => null);
+    const devices = info ? (info.devices === 1 ? "1 dispositivo recibe avisos" : `${info.devices} dispositivos reciben avisos`) : "";
+    const base = "Te avisa cuando una consulta espera tu aprobación y cuando termina una investigación, mientras el remoto está encendido. El aviso lleva solo el nombre de la sesión.";
+    if (!pushSupported() || !(await navigator.serviceWorker.getRegistration())) {
+      help.textContent = `${base} Actívalos desde el celular: abre el remoto, instala la app («Agregar a la pantalla de inicio») y vuelve aquí. ${devices ? devices + "." : ""}`;
+      return;
+    }
+    const sub = await currentSubscription();
+    const known = sub && info ? (await fetch(`/api/push?endpoint=${encodeURIComponent(sub.endpoint)}`).then((r) => r.json())).subscribed : false;
+    const denied = Notification.permission === "denied";
+    help.textContent = `${base} ${note || (denied ? "El navegador tiene los avisos bloqueados para este sitio: permítelos en sus ajustes." : devices ? devices + "." : "")}`;
+    const button = (label, cls, fn) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      if (cls) b.className = cls;
+      b.textContent = label;
+      b.addEventListener("click", async () => {
+        b.disabled = true;
+        let msg = "";
+        try {
+          msg = (await fn()) || "";
+        } catch (e) {
+          msg = `No se pudo: ${e.message}`;
+        }
+        await paintPush(row, msg);
+      });
+      ctl.append(b);
+    };
+    if (sub && known) {
+      button("Probar", "", async () => {
+        const r = await action("/api/push/test", { endpoint: sub.endpoint });
+        if (!r.ok) throw new Error(await errorText(r));
+        return "Aviso de prueba enviado.";
+      });
+      button("Desactivar", "danger", async () => {
+        await action("/api/push/unsubscribe", { endpoint: sub.endpoint });
+        await sub.unsubscribe();
+        return "Avisos desactivados en este dispositivo.";
+      });
+    } else if (!denied) {
+      button("Activar avisos", "primary", async () => {
+        if ((await Notification.requestPermission()) !== "granted") return "Sin permiso para mostrar avisos.";
+        const reg = await navigator.serviceWorker.ready;
+        const fresh = sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: info.key });
+        const label = navigator.userAgentData?.platform || navigator.platform || "";
+        const r = await action("/api/push/subscribe", { ...fresh.toJSON(), label });
+        if (!r.ok) throw new Error(await errorText(r));
+        return "Avisos activados. Prueba con «Probar».";
+      });
+    }
   }
 
   // --- primeros pasos ------------------------------------------------------------------------------------
