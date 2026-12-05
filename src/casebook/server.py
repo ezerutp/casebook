@@ -48,8 +48,8 @@ Registra relaciones y referencias reutilizables con knowledge_record y evidencia
 El ingeniero también puede correr consultas desde el visor (origin "manual") y fijar las clave. Cuando una
 respuesta traiga `engineer_activity`, tenlo en cuenta antes de seguir: son evidencia de la sesión, cítalas por
 query_id y no las repitas si ya responden la pregunta.
-El visor remoto (remote_start) deja seguir la investigación desde internet: enciéndelo solo si el usuario lo pide y
-apágalo (remote_stop) solo si lo pide; no vence solo. Pásale el link tal cual: lleva un token y vale como contraseña."""
+El visor remoto (remote_start) deja seguir la investigación desde los dispositivos de Tailscale del usuario: enciéndelo
+solo si el usuario lo pide y apágalo (remote_stop) solo si lo pide; no vence solo. Pásale el link tal cual."""
 # Una línea por tipo de fuente, solo si está configurada.
 SOURCE_INSTRUCTIONS = {
     "opensearch": "OpenSearch: usa os_mapping si falta conocimiento verificado del índice concreto, limita campos con "
@@ -124,7 +124,7 @@ def build(recorder: Recorder, viewer_url: str | None, cfg: Config | None = None)
         return " ".join(parts)
 
     async def remote_call(method: str, path: str, body: dict | None = None) -> dict:
-        """Las tools del remoto hablan con el proceso que sirve el visor: es el dueño del túnel."""
+        """Las tools del remoto hablan con el proceso que sirve el visor: es el dueño del remoto."""
         import httpx
 
         if not viewer_url:
@@ -143,20 +143,21 @@ def build(recorder: Recorder, viewer_url: str | None, cfg: Config | None = None)
     def remote_text(st: dict) -> str:
         if not st.get("active"):
             return "Remoto apagado." + (f" Motivo: {st['error']}" if st.get("error") else "")
-        return (f"Remoto activo ({st['mode']}): {st['link']}\nEl link lleva un token: trátalo como una contraseña. "
+        return (f"Remoto activo: {st['link']}\nSolo abre desde los dispositivos de Tailscale de {st['login']}. "
                 "Sigue activo hasta que pidan apagarlo (remote_stop).")
 
     if viewer_url:
         @tool
         async def remote_start(session_id: int | None = None) -> str:
-            """Enciende el visor remoto (Tailscale Serve o un túnel de cloudflared, con token) y devuelve el link, que abre la sesión
-            indicada o la activa. Si ya está encendido, devuelve el link vigente. Solo si el usuario lo pide."""
+            """Enciende el visor remoto (Tailscale Serve: URL fija, solo los dispositivos de Tailscale del dueño) y devuelve
+            el link, que abre la sesión indicada o la activa. Si ya está encendido, devuelve el link vigente. Solo si el
+            usuario lo pide."""
             sid = session_id if session_id is not None else recorder.session_id
             return remote_text(await remote_call("POST", "/api/remote/start", {"session_id": sid}))
 
         @tool
         async def remote_stop() -> str:
-            """Apaga el visor remoto: el link y las cookies dejan de valer. Solo si el usuario lo pide."""
+            """Apaga el visor remoto: el link deja de abrir. Solo si el usuario lo pide."""
             return remote_text(await remote_call("POST", "/api/remote/stop"))
 
         @tool

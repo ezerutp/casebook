@@ -8,12 +8,8 @@ const FIELDS = {
   "viewer.port": { label: "Puerto del visor", help: "Si está ocupado, el servidor asume que ya hay otro visor abierto." },
   "viewer.auto_open": { label: "Abrir el visor solo", help: "En la primera <code>session_start</code>, si no hay ninguna pestaña conectada." },
   "jira.base_url": { label: "Link a las cards", help: "Base de los links de “Abrir card”, por ejemplo <code>https://&lt;sitio&gt;.atlassian.net/browse/</code>. Vacío lo oculta.", placeholder: "https://…/browse/" },
-  "remote.mode": { label: "Tipo de túnel", guide: true, help: "<code>tailscale</code>: solo tus dispositivos con Tailscale, URL fija <code>*.ts.net</code>, sin límite de encendidos. <code>quick</code>: cloudflared sin cuenta, una URL <code>*.trycloudflare.com</code> nueva cada vez y pocos intentos seguidos. <code>named</code>: tu túnel de cloudflared con tu dominio." },
-  "remote.tunnel": { label: "Túnel con nombre", help: "El de <code>cloudflared tunnel create</code> (solo en modo <code>named</code>).", placeholder: "casebook" },
-  "remote.hostname": { label: "Dominio", help: "El que apuntaste al túnel con <code>cloudflared tunnel route dns</code> (solo en modo <code>named</code>).", placeholder: "casebook.tudominio.com" },
-  "remote.port": { label: "Puerto de la puerta remota", help: "Solo lo usa cloudflared, en <code>127.0.0.1</code>. Pide el token del link; el puerto del visor local no cambia." },
-  "remote.cloudflared": { label: "Binario de cloudflared", help: "Nombre o ruta (modos <code>quick</code> y <code>named</code>). Doctor revisa que esté instalado." },
-  "remote.tailscale": { label: "Binario de tailscale", help: "Nombre o ruta (modo <code>tailscale</code>). Doctor revisa que esté instalado y conectado." },
+  "remote.tailscale": { label: "Binario de tailscale", guide: true, help: "Nombre o ruta. Doctor revisa que esté instalado y conectado." },
+  "remote.port": { label: "Puerto de la puerta remota", help: "Solo lo usa Tailscale Serve, en <code>127.0.0.1</code>. Deja entrar solo a tu cuenta de Tailscale; el puerto del visor local no cambia." },
   "viewer.approval_timeout_s": { label: "Tiempo para aprobar", help: "Pasado este plazo, una consulta que pidió aprobación se rechaza sola.", unit: "s", step: 1 },
   "cloudwatch.max_cost_usd": { label: "Tope de CloudWatch por consulta", help: "Si el estimado (×1.5 de margen) lo supera, la consulta pide aprobación. Claude puede pasar otro tope en cada consulta.", unit: "USD", step: 0.01 },
   "cloudwatch.max_window_days": { label: "Ventana máxima de CloudWatch", help: "Días que puede abarcar una consulta o un estimado.", unit: "días" },
@@ -41,8 +37,8 @@ const SECTIONS = [
   { id: "loop", title: "Loop", desc: "Revisar las conclusiones antes de finalizar la investigación.", keys: ["loop.enabled", "loop.max_additional_reviews"] },
   { id: "visor", title: "Visor", desc: "Cómo se sirve y se comporta esta página.",
     keys: ["viewer.host", "viewer.port", "viewer.auto_open", "jira.base_url"] },
-  { id: "remoto", title: "Acceso remoto", desc: "Seguir el visor desde el celular u otra máquina, por Tailscale o un túnel de cloudflared. Lo enciende y lo apaga el agente cuando se lo pides; el link lleva un token y hay que tratarlo como una contraseña.",
-    keys: ["remote.mode", "remote.tunnel", "remote.hostname", "remote.port", "remote.tailscale", "remote.cloudflared"] },
+  { id: "remoto", title: "Acceso remoto", desc: "Seguir el visor desde el celular u otra máquina por Tailscale, en una URL fija que solo abren tus dispositivos con tu cuenta. Lo enciende y lo apaga el agente cuando se lo pides.",
+    keys: ["remote.tailscale", "remote.port"] },
   { id: "guardas", title: "Guardas y costos", desc: "Límites que se revisan antes de correr una consulta. Lo que los supera pide aprobación aquí o se rechaza.",
     keys: ["cloudwatch.max_cost_usd", "viewer.approval_timeout_s", "cloudwatch.max_window_days", "opensearch.max_size",
       "db.default_limit", "db.max_limit", "db.full_scan_max_rows", "db.plan_max_rows", "db.max_execution_ms"] },
@@ -146,13 +142,13 @@ const settingsView = (() => {
       <div class="field-control"></div>`;
     $(".field-name span", row).textContent = meta.label;
     $(".field-control", row).append(control(s, meta));
-    if (meta.guide) addGuide(row, s);
+    if (meta.guide) addGuide(row);
     paintField(row, s);
     return row;
   }
 
-  // El botón ⓘ: cómo instalar y configurar lo que está elegido (pasos de /api/remote/guide, según el SO del visor).
-  function addGuide(row, s) {
+  // El botón ⓘ: cómo instalar y configurar Tailscale (pasos de /api/remote/guide, según el SO del visor).
+  function addGuide(row) {
     const btn = document.createElement("button");
     btn.className = "info-btn";
     btn.type = "button";
@@ -169,23 +165,20 @@ const settingsView = (() => {
       const open = panel.hidden;
       panel.hidden = !open;
       btn.setAttribute("aria-expanded", String(open));
-      if (open) void fillGuide(panel, current(s));
+      if (open) void fillGuide(panel);
     });
-    row.refreshGuide = () => { if (!panel.hidden) void fillGuide(panel, current(s)); };
   }
 
-  async function fillGuide(panel, mode) {
-    panel.dataset.mode = mode;
+  async function fillGuide(panel) {
     let g;
     try {
-      const r = await fetch(`/api/remote/guide?mode=${encodeURIComponent(mode)}`);
+      const r = await fetch("/api/remote/guide");
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       g = await r.json();
     } catch (e) {
       panel.textContent = `No pude traer la guía (${e.message}).`;
       return;
     }
-    if (panel.dataset.mode !== mode) return; // cambió la selección mientras llegaba
     const md = (t) => esc(t).replace(/`([^`]+)`/g, "<code>$1</code>");
     panel.innerHTML = `<p class="howto-title"></p><p class="howto-sum"></p><ol></ol><p class="howto-docs">Más info: </p>`;
     $(".howto-title", panel).textContent = g.title;
@@ -263,7 +256,6 @@ const settingsView = (() => {
       ctl.replaceChildren(control(s, FIELDS[s.key] || {}));
     }
     paintField(row, s);
-    row.refreshGuide?.();
     renderSavebar();
   }
 

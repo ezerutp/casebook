@@ -2328,8 +2328,8 @@ $("#recheck").addEventListener("click", recheckHealth);
 
 // --- en vivo ---------------------------------------------------------------------------------------------
 
-// En vivo por SSE. Si los eventos no llegan (un túnel que no deja pasar Server-Sent Events, como el quick tunnel del
-// visor remoto: entrega los headers y se guarda el resto), se piden cada poco a /api/events: lo mismo, más lento.
+// En vivo por SSE. Si los eventos no llegan (un proxy que no deja pasar Server-Sent Events: entrega los headers y se
+// guarda el resto), se piden cada poco a /api/events: lo mismo, más lento.
 // Lo que cuenta es el «hello» que el servidor manda al abrir, no onopen: onopen llega igual con el stream retenido.
 const SSE_GRACE_MS = 8000;
 const POLL_MS = 1500;
@@ -2527,7 +2527,7 @@ function highlight(el, text, q) {
 }
 
 // --- visor remoto: estado en la barra, link, copiar y apagar ------------------------------------------------------
-// El túnel lo enciende el agente (remote_start) o `casebook remote start`; aquí se ve, se copia el link y se apaga.
+// Lo enciende el agente (remote_start) o `casebook remote start`; aquí se ve, se copia el link y se apaga.
 const remoteView = (() => {
   const bar = $("#sb-remote");
   const pop = $("#remote-pop");
@@ -2550,24 +2550,23 @@ const remoteView = (() => {
     if (!st) return;
     bar.dataset.state = st.active ? "on" : "off";
     $(".sb-remote-state", bar).textContent = st.active ? ": activo" : ": apagado";
-    bar.dataset.tip = st.active ? `Visor remoto encendido (${st.mode}). Clic: link y apagar.` : st.error || "";
+    bar.dataset.tip = st.active ? "Visor remoto encendido (Tailscale). Clic: link y apagar." : st.error || "";
     $("#remote-status").textContent = st.active
-      ? `Encendido (${{tailscale: "Tailscale, solo tus dispositivos", named: "túnel con nombre"}[st.mode] || "quick tunnel"}) en ${st.url}.`
+      ? `Encendido por Tailscale en ${st.url}.`
       : st.error ? `Apagado: ${st.error}` : "Apagado.";
     $("#remote-when").textContent = st.active && st.since ? relTime(st.since * 1000) : "";
     $("#remote-link").hidden = $("#remote-warn").hidden = $("#remote-copy").hidden = $("#remote-stop").hidden = !st.active;
     $("#remote-start").hidden = st.active;
     if (st.active) $("#remote-link code").textContent = st.link;
-    $("#remote-warn").textContent = st.mode === "tailscale"
-      ? "El link lleva un token: trátalo como una contraseña. Abre solo en tus dispositivos con Tailscale, hasta que lo apagues."
-      : "El link lleva un token: trátalo como una contraseña. Vale en cualquier dispositivo hasta que lo apagues.";
+    $("#remote-warn").textContent = st.active
+      ? `Solo abre desde los dispositivos de Tailscale de ${st.login}, hasta que lo apagues.` : "";
   }
 
   async function start() {
     const btn = $("#remote-start");
     btn.disabled = true;
     busy = true;
-    $("#remote-status").textContent = "Encendiendo el túnel…";
+    $("#remote-status").textContent = "Encendiendo Tailscale Serve…";
     const r = await action("/api/remote/start", { session_id: state.current }).catch(() => null);
     busy = false;
     btn.disabled = false;
@@ -2591,7 +2590,7 @@ const remoteView = (() => {
     st = r.ok ? await r.json() : st;
     render();
     popovers.hide();
-    if (r.ok) notice("Remoto apagado", "El link y las sesiones abiertas desde afuera dejaron de valer.");
+    if (r.ok) notice("Remoto apagado", "El link dejó de abrir y las pestañas de afuera se desconectaron.");
   }
 
   bar.addEventListener("click", () => {

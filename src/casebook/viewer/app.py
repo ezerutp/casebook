@@ -131,7 +131,7 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
     app.state.stopping = False  # lo prende ViewerServer al apagar, para que los SSE terminen solos
     app.state.store, app.state.cfg = store, cfg  # para el vigilante de Slack que arranca ViewerServer
     app.state.watcher = None  # el SlackWatcher, mientras un ViewerServer sirve esta app
-    app.state.remote = remote = Remote(app, cfg)  # el túnel de cloudflared, si el agente lo encendió
+    app.state.remote = remote = Remote(app, cfg)  # Tailscale Serve, si el agente lo encendió
 
     @app.middleware("http")
     async def no_stale_assets(request: Request, call_next):
@@ -709,10 +709,10 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
         return remote.status(session_id)
 
     @app.get("/api/remote/guide")
-    def remote_guide(mode: str = "tailscale") -> dict:
-        """Cómo instalar y configurar un modo del remoto en esta máquina (el botón ⓘ de Ajustes)."""
+    def remote_guide() -> dict:
+        """Cómo dejar listo el remoto en esta máquina (el botón ⓘ de Ajustes)."""
         from ..remote import guide
-        return guide(mode)
+        return guide()
 
     @app.post("/api/remote/start", dependencies=[Depends(require_viewer)])
     async def remote_start(body: RemoteStart = Body(default_factory=RemoteStart)) -> dict:
@@ -748,9 +748,8 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
             nonlocal cursor
             idle = 0.0
             yield "retry: 2000\n\n"
-            # Prueba de que los eventos llegan: un túnel que guarda el stream (el quick tunnel de cloudflared)
-            # entrega los headers, el navegador da el SSE por abierto y nunca llega nada. Sin este «hello», el visor
-            # pasa a pedir /api/events.
+            # Prueba de que los eventos llegan: un proxy que guarda el stream entrega los headers, el navegador da
+            # el SSE por abierto y nunca llega nada. Sin este «hello», el visor pasa a pedir /api/events.
             yield "event: hello\ndata: {}\n\n"
             from_remote = request.scope.get("casebook_remote", False)
             while not app.state.stopping and not await request.is_disconnected():
