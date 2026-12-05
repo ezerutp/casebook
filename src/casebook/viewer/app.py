@@ -19,6 +19,7 @@ from typing import Any
 
 from .. import __version__, config, export, skills
 from ..config import Config
+from ..push import Notifier, Push
 from ..remote import Remote, RemoteError
 from ..store import Store
 from ..knowledge import KnowledgeError, Conflict
@@ -63,6 +64,17 @@ class Pin(BaseModel):
 
 class RemoteStart(BaseModel):
     session_id: int | None = None  # el link abre esa sesión
+
+
+class PushKeys(BaseModel):
+    p256dh: str
+    auth: str
+
+
+class PushSubscription(BaseModel):
+    endpoint: str  # lo que da pushManager.subscribe() en el celular (subscription.toJSON())
+    keys: PushKeys | None = None
+    label: str = ""  # para reconocer el dispositivo
 
 
 class Discover(BaseModel):
@@ -132,12 +144,15 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
     app.state.store, app.state.cfg = store, cfg  # para el vigilante de Slack que arranca ViewerServer
     app.state.watcher = None  # el SlackWatcher, mientras un ViewerServer sirve esta app
     app.state.remote = remote = Remote(app, cfg)  # Tailscale Serve, si el agente lo encendió
+    # Avisos al celular: la clave VAPID va junto a la base, con las suscripciones.
+    app.state.push = push = Push(store, store.path.parent / "push_vapid.pem")
 
     @app.middleware("http")
     async def no_stale_assets(request: Request, call_next):
-        # El visor se actualiza junto con el paquete: que el navegador revalide siempre HTML, JS y CSS.
+        # El visor se actualiza junto con el paquete: que el navegador revalide siempre HTML, JS y CSS (y el service
+        # worker y el manifest de la app instalada).
         response = await call_next(request)
-        if request.url.path == "/" or request.url.path.startswith("/static/"):
+        if request.url.path in ("/", "/sw.js", "/manifest.webmanifest") or request.url.path.startswith("/static/"):
             response.headers["cache-control"] = "no-cache"
         return response
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -145,6 +160,15 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
         return FileResponse(STATIC / "index.html")
+
+    # La app instalada (PWA): el worker va en la raíz para que su alcance sea todo el visor.
+    @app.get("/sw.js", include_in_schema=False)
+    def service_worker() -> FileResponse:
+        return FileResponse(STATIC / "sw.js", media_type="text/javascript")
+
+    @app.get("/manifest.webmanifest", include_in_schema=False)
+    def manifest() -> FileResponse:
+        return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
 
     @app.get("/api/state")
     def state() -> dict:
@@ -725,6 +749,38 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
     async def remote_stop() -> dict:
         return await remote.stop()
 
+    # --- avisos al celular (Web Push): se suscribe desde Ajustes, en la app instalada ------------------------------
+
+    @app.get("/api/push")
+    def push_status(endpoint: str | None = None) -> dict:
+        return {"key": push.public_key(), "devices": len(push.subscriptions()),
+                "subscribed": bool(endpoint) and push.has(endpoint), "remote": remote.active}
+
+    @app.post("/api/push/subscribe", dependencies=[Depends(require_viewer)])
+    def push_subscribe(body: PushSubscription) -> dict:
+        if body.keys is None:
+            raise HTTPException(400, "la suscripción no trae claves")
+        try:
+            push.subscribe(body.endpoint, body.keys.p256dh, body.keys.auth, body.label)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        return push_status(body.endpoint)
+
+    @app.post("/api/push/unsubscribe", dependencies=[Depends(require_viewer)])
+    def push_unsubscribe(body: PushSubscription) -> dict:
+        push.unsubscribe(body.endpoint)
+        return push_status(body.endpoint)
+
+    @app.post("/api/push/test", dependencies=[Depends(require_viewer)])
+    async def push_test(body: PushSubscription) -> dict:
+        if not push.has(body.endpoint):
+            raise HTTPException(404, "este dispositivo no está suscrito")
+        sent = await push.send({"title": "casebook", "body": "Así se ven los avisos.", "url": "/", "tag": "test"},
+                               ttl_s=60, only=body.endpoint)
+        if not sent:
+            raise HTTPException(502, "el servicio de push no aceptó el aviso (revisa el log del visor)")
+        return {"ok": True}
+
     # Lo mismo que /api/stream, por pedidos: el visor lo usa si el SSE no conecta (por ejemplo, por un túnel que no
     # deja pasar Server-Sent Events).
     @app.get("/api/events")
@@ -791,11 +847,15 @@ class ViewerServer(uvicorn.Server):
     """
 
     watcher = None
+    notifier = None
 
     async def startup(self, sockets=None) -> None:
         await super().startup(sockets)
         if self.started and getattr(self.config.app.state, "remote", None) is not None:
             self._stale = asyncio.create_task(_clear_stale(self.config.app.state.remote))
+            state = self.config.app.state
+            self.notifier = Notifier(state.store, state.push, state.remote)  # avisos al celular
+            self.notifier.start()
         if self.started:
             # La vigilancia de Slack es opcional: si falla al arrancar, el visor sigue funcionando sin ella.
             try:
@@ -820,6 +880,9 @@ class ViewerServer(uvicorn.Server):
         remote = getattr(self.config.app.state, "remote", None)
         if remote is not None and remote.active:
             await remote.stop()  # el túnel no sobrevive al proceso que sirve el visor
+        if self.notifier is not None:
+            await self.notifier.stop()
+            self.notifier = None
         if self.watcher is not None:
             self.watcher.disable_watch()  # con el programa apagado no hay vigilancia: se enciende de nuevo a mano
             self.watcher.stop()

@@ -15,6 +15,7 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn>=0.30",
     "httpx>=0.28",
+    "cryptography>=42",  # avisos al celular: Web Push (VAPID y aes128gcm)
     "pydantic>=2.7",
     "keyring>=25",
     "pymysql>=1.1",
