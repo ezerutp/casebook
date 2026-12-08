@@ -2206,53 +2206,15 @@ $("#recheck").addEventListener("click", recheckHealth);
 
 // --- en vivo ---------------------------------------------------------------------------------------------
 
-// En vivo por SSE. Si los eventos no llegan (un proxy que no deja pasar Server-Sent Events: entrega los headers y se
-// guarda el resto), se piden cada poco a /api/events: lo mismo, más lento.
-// Lo que cuenta es el «hello» que el servidor manda al abrir, no onopen: onopen llega igual con el stream retenido.
-const SSE_GRACE_MS = 8000;
-const POLL_MS = 1500;
-let streamCursor = 0;
-
-function connect(after) {
-  streamCursor = after;
-  const src = new EventSource(`/api/stream?after=${after}`);
-  let opened = false;
-  const fallback = setTimeout(() => {
-    if (opened) return;
-    src.close();
-    poll();
-  }, SSE_GRACE_MS);
-  src.addEventListener("hello", () => {
-    opened = true;
-    clearTimeout(fallback);
-    $("#conn").classList.add("live");
-  });
-  src.onopen = () => opened && $("#conn").classList.add("live");
-  src.onerror = () => {
-    $("#conn").classList.remove("live");
-    void pwa.lost();
-  };
-  src.onmessage = (msg) => handleStreamEvent(JSON.parse(msg.data));
-}
-
-async function poll() {
+// En vivo: core/stream.js (SSE, o por pedidos si el SSE no llega). Aquí solo el punto de la barra de estado.
+function streamStatus(status) {
   const conn = $("#conn");
-  conn.dataset.tip = "En vivo por consultas periódicas (el SSE no conecta)";
-  for (;;) {
-    try {
-      const events = await api.fetch(`/api/events?after=${streamCursor}`).then((r) => (r.ok ? r.json() : Promise.reject(r)));
-      conn.classList.add("live");
-      for (const ev of events) await handleStreamEvent(ev);
-    } catch {
-      conn.classList.remove("live");
-      void pwa.lost();
-    }
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-  }
+  if (status === "polling") conn.dataset.tip = "En vivo por consultas periódicas (el SSE no conecta)";
+  conn.classList.toggle("live", status !== "lost");
+  if (status === "lost") void pwa.lost();
 }
 
 async function handleStreamEvent(ev) {
-  if (ev.id > streamCursor) streamCursor = ev.id;
   // En la demo de la guía no se pinta nada real; al salir se recarga todo.
   if (typeof onboarding !== "undefined" && onboarding.demo) return;
   if (ev.type === "session.started" || ev.type === "session.resumed") {
@@ -2913,6 +2875,6 @@ $("#m-search").addEventListener("input", (e) => {
   skillsView.init(); // el aviso en el ícono de Skills si una skill del repo no está bien instalada
   if (currentView() === "skills") skillsView.show();
   if (currentView() === "knowledge") knowledgeView.show();
-  connect(latest_event_id);
+  stream.start({ after: latest_event_id, onEvent: handleStreamEvent, onStatus: streamStatus });
   remoteView.refresh();
 })();
