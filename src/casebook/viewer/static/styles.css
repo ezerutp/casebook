@@ -24,8 +24,10 @@
   --svc-db: #6d28d9;
   --svc-note: #a16207;
   --svc-slack: #be185d;
+  --env-prod: #b45309;     /* el entorno de producción (fila, píldora, editor); el rojo queda para errores */
   --mono: "Source Code Pro", ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, monospace;
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --serif: "Noto Serif", Georgia, serif; /* no se empaqueta: sin Noto Serif, la serif del sistema */
   --topbar-h: 40px;
   --statusbar-h: 28px;
   --rail-w: 48px;
@@ -61,6 +63,7 @@
   --svc-db: #a78bfa;
   --svc-note: #fde68a;
   --svc-slack: #f472b6;
+  --env-prod: #ffb224;
 }
 
 * { box-sizing: border-box; }
@@ -568,7 +571,7 @@ body.resizing-cols iframe, body.resizing-cols .inspector { pointer-events: none;
 .row[data-svc="slack"], .row[data-svc="auto"] { --svc: var(--svc-slack); }
 .r-env { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .r-env.none { color: var(--muted); }
-.row[data-tone="prod"] .r-env { color: var(--accent); }
+.row[data-tone="prod"] .r-env { color: var(--env-prod); }
 .r-q { display: flex; align-items: center; gap: 5px; min-width: 0; font: 12.5px var(--sans); color: var(--text); }
 .r-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row[data-svc="note"] .r-q, .row[data-svc="draft"] .r-q { color: var(--svc-note); font-style: italic; }
@@ -793,7 +796,7 @@ body.resizing-cols iframe, body.resizing-cols .inspector { pointer-events: none;
   background: var(--tone);
   white-space: nowrap;
 }
-.card .env-pill[data-tone="prod"] { --tone: var(--fail); }
+.card .env-pill[data-tone="prod"] { --tone: var(--env-prod); }
 /* qa en el color del texto (blanco en oscuro, casi negro en claro): neutro, no choca con ningún servicio y deja que
    PROD sea lo que llama la atención. staging en violeta: el azul es el de MySQL. */
 .card .env-pill[data-tone="qa"] { --tone: var(--text); }
@@ -1699,7 +1702,7 @@ tr:hover td { background: var(--code-bg); }
 .me-opt .svc-icon, .me-opt .svc-icon svg { width: 15px; height: 15px; }
 .me-opt[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
 .me-envs .me-opt { font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; }
-.me-envs .me-opt[data-tone="prod"][aria-pressed="true"] { color: var(--panel); background: var(--fail); border-color: var(--fail); }
+.me-envs .me-opt[data-tone="prod"][aria-pressed="true"] { color: var(--panel); background: var(--env-prod); border-color: var(--env-prod); }
 .me-envs .me-opt[data-tone="qa"][aria-pressed="true"] { color: var(--panel); background: var(--text); border-color: var(--text); }
 .me-entity, .me-purpose, .me-extra input { font: inherit; font-size: 13px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); min-width: 0; }
 .me-entity { font-family: var(--mono); }
@@ -1781,7 +1784,7 @@ tr:hover td { background: var(--code-bg); }
 .card.svc-cw .tool { --tone: var(--svc-cw); }
 .card.svc-db .tool { --tone: var(--svc-db); }
 .card .env-pill { --tone: var(--text); color: var(--tone); background: none; border: 1px solid color-mix(in srgb, var(--tone) 60%, transparent); font-weight: 500; }
-.card .env-pill[data-tone="prod"] { --tone: var(--accent); border-color: var(--accent); }
+.card .env-pill[data-tone="prod"] { --tone: var(--env-prod); border-color: var(--env-prod); }
 .card .env-pill[data-tone="qa"] { --tone: var(--text); }
 .card .env-pill[data-tone="staging"], .card .env-pill[data-tone="note"] { --tone: var(--svc-db); }
 .card .env-pill[data-tone="dev"], .card .env-pill[data-tone="ok"] { --tone: var(--ok); }
