@@ -4,71 +4,7 @@
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
-// Tema elegido en Ajustes (solo este navegador). Sin elección, oscuro: el de la Consola. «Sistema» sigue al modo
-// claro u oscuro del sistema operativo. data-theme siempre dice el modo efectivo ("dark" o "light"), también con
-// «Sistema»: así cada paleta se escribe una sola vez en el CSS. El script del <head> lo pone antes del primer pintado.
-const THEME_KEY = "casebook-theme";
-const THEME_COLORS = { light: "#f6f6f7", dark: "#0a0a0b" };
-const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
-function effectiveTheme(theme) {
-  return theme === "light" || theme === "dark" ? theme : systemDark.matches ? "dark" : "light";
-}
-function applyTheme(theme) {
-  const forced = theme === "light" || theme === "dark";
-  document.documentElement.dataset.theme = effectiveTheme(theme);
-  // La barra del sistema en el teléfono: el color del tema elegido, o el de cada modo si sigue al sistema.
-  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
-    const mode = /dark/.test(meta.media) ? "dark" : "light";
-    meta.content = THEME_COLORS[forced ? theme : mode];
-  });
-}
-systemDark.addEventListener("change", () => applyTheme(storedTheme()));
-function storedTheme() {
-  try {
-    const theme = localStorage.getItem(THEME_KEY);
-    return ["system", "light", "dark"].includes(theme) ? theme : "dark";
-  } catch {
-    return "dark";
-  }
-}
-applyTheme(storedTheme());
-
-// Íconos simples (trazo con currentColor) y servicio por prefijo de tool.
-const svg = (body) =>
-  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
-const ICONS = {
-  os: svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>'),
-  cw: svg('<path d="M17.5 19a4.5 4.5 0 0 0 .5-8.97A6 6 0 0 0 6.34 9.5 4 4 0 0 0 6.5 19z"/><path d="M9 15h6M9 12.5h4"/>'),
-  db: svg('<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>'),
-  note: svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
-  draft: svg('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/>'),
-  health: svg('<path d="M3 12h4l3-7 4 14 3-7h4"/>'),
-  sessions: svg('<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>'),
-  copy: svg('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>'),
-  refresh: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>'),
-  clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
-  warn: svg('<path d="M12 3 2 21h20z"/><path d="M12 10v4M12 17.5v.5"/>'),
-  external: svg('<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v6H4V6h6"/>'),
-  download: svg('<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>'),
-  upload: svg('<path d="M12 16V5M7 9.5l5-5 5 5M5 20h14"/>'),
-  team: svg('<circle cx="9" cy="8" r="3"/><path d="M3 19c0-3 2.7-5 6-5s6 2 6 5"/><path d="M16 5.5a3 3 0 0 1 0 5M18 14c1.8.6 3 2.4 3 5"/>'),
-  settings: svg('<path d="M4 7h16M4 17h16"/><circle cx="15" cy="7" r="2.5" fill="var(--panel)"/><circle cx="9" cy="17" r="2.5" fill="var(--panel)"/>'),
-  terminal: svg('<path d="m5 7 5 5-5 5M12 17h7"/>'),
-  skills: svg('<path d="M13 2 4 14h8l-1 8 9-12h-8z"/>'),
-  link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
-  close: svg('<path d="M6 6l12 12M18 6 6 18"/>'),
-  trash: svg('<path d="M4 7h16M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
-  slack: svg('<path d="M10 3 8 21M16 3l-2 18M4 8.5h16M3.5 15.5h16"/>'),
-  ok: svg('<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16 9.8"/>'),
-  fail: svg('<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>'),
-  unknown: svg('<circle cx="12" cy="12" r="9"/><path d="M9.6 9.5a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2-2.4 3.5M12 17h.01"/>'),
-  chevron: svg('<path d="m9 6 6 6-6 6"/>'),
-  pin: svg('<path d="M9 4h6l-1 6 4 4H6l4-4z"/><path d="M12 14v7"/>'),
-  edit: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>'),
-  plus: svg('<path d="M12 5v14M5 12h14"/>'),
-  user: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>'),
-  spark: svg('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>'),
-};
+// Servicio por prefijo de tool (core/model.js). Los íconos están en core/icons.js.
 const { SERVICES, svcOf } = model;
 
 const state = {
@@ -91,32 +27,6 @@ const state = {
   selected: null,     // clave de la tarjeta que muestra el inspector, o SUMMARY para el resumen de la sesión
 };
 const SUMMARY = "resumen";
-
-const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" });
-const hourFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-const dayFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
-
-// "hace 3 min", "ayer 17:05", "10 oct"
-function relTime(ts) {
-  const d = new Date(ts);
-  const secs = (Date.now() - d.getTime()) / 1000;
-  if (secs < 60) return "recién";
-  if (secs < 3600) return `hace ${Math.floor(secs / 60)} min`;
-  const today = new Date();
-  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-  if (d.toDateString() === today.toDateString()) return `hoy ${hourFmt.format(d)}`;
-  if (d.toDateString() === yesterday.toDateString()) return `ayer ${hourFmt.format(d)}`;
-  return dayFmt.format(d);
-}
-
-function duration(fromTs, toTs) {
-  const s = Math.max(0, Math.round((new Date(toTs) - new Date(fromTs)) / 1000));
-  if (s < 60) return `${s} s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m} min ${s % 60} s`;
-  return `${Math.floor(m / 60)} h ${m % 60} min`;
-}
 
 // Rellena los <span data-icon> que vienen en el HTML.
 function fillIcons(root = document) {
@@ -165,15 +75,7 @@ function sessionVisible(s) {
   return (origin === "all" || sessionOrigin(s) === origin) && sessionRefined(s);
 }
 
-const FILTER_KEY = "casebook-session-filter";
-try {
-  const saved = JSON.parse(localStorage.getItem(FILTER_KEY) || "null");
-  if (saved && ["all", "card", "slack"].includes(saved.origin)) {
-    state.sessionFilter = { origin: saved.origin, errors: !!saved.errors, week: !!saved.week };
-  }
-} catch {
-  // sin almacenamiento: queda el filtro por defecto
-}
+state.sessionFilter = prefs.sessionFilter(); // se recuerda en este navegador
 
 function renderSessionFilters() {
   const f = state.sessionFilter;
@@ -194,11 +96,7 @@ function renderSessionFilters() {
 function setSessionFilter(change) {
   state.sessionFilter = { ...state.sessionFilter, ...change };
   state.sessionPage = 0;
-  try {
-    localStorage.setItem(FILTER_KEY, JSON.stringify(state.sessionFilter));
-  } catch {
-    // sin almacenamiento: el filtro vale solo para esta pestaña
-  }
+  prefs.saveSessionFilter(state.sessionFilter);
   renderSessions();
 }
 
@@ -777,7 +675,7 @@ async function openSession(id) {
     </div>
     <div class="filter-row"><div class="card-filters" role="group" aria-label="Filtrar la lista"></div><div class="filter-search"></div></div>`;
   fillIcons(head);
-  $(".new-query", head).addEventListener("click", () => window.manualEditor?.openNew());
+  $(".new-query", head).addEventListener("click", () => casebook.ui.manualEditor?.openNew());
   $(".show-summary", head).addEventListener("click", () => selectCard(state.selected === SUMMARY ? null : SUMMARY));
   $(".head-stats", head).addEventListener("click", () => selectCard(SUMMARY));
   $(".copy-md", head).addEventListener("click", async (e) => {
@@ -954,14 +852,6 @@ function renderHead() {
   updateFilterCounts();
   renderLoop();
   renderTabs();
-}
-
-// «18 s», «4 min», «2 h»: la duración en la cabecera, corta.
-function shortDuration(fromTs, toTs) {
-  const s = Math.max(0, Math.round((new Date(toTs) - new Date(fromTs)) / 1000));
-  if (s < 60) return `${s} s`;
-  if (s < 3600) return `${Math.floor(s / 60)} min`;
-  return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
 }
 
 function renderLoop() {
@@ -1456,7 +1346,7 @@ function setupRuns(qid) {
   if (p.tool === "cw_query") $(".repeat[data-window='same']", el).dataset.tip = "Re-ejecutar con la misma ventana de tiempo";
   const edit = $(".edit-run", el);
   edit.hidden = !can;
-  edit.addEventListener("click", () => window.manualEditor?.openFrom(qid));
+  edit.addEventListener("click", () => casebook.ui.manualEditor?.openFrom(qid));
   $(".pin", el).addEventListener("click", (e) => togglePin(qid, e.currentTarget));
   paintPin(card);
 }
@@ -1716,7 +1606,6 @@ function makeRow(el) {
   return row;
 }
 
-const msText = (ms) => (ms == null ? "" : ms >= 1000 ? `${(ms / 1000).toFixed(ms >= 10000 ? 0 : 1)}k` : String(ms));
 
 function syncRow(row) {
   if (!row) return;
@@ -1901,19 +1790,10 @@ function metaText(p) {
   return parts.join(" · ");
 }
 
-function esc(text) {
-  const d = document.createElement("div");
-  d.textContent = text;
-  return d.innerHTML;
-}
-
 // --- tabla de resultados ---------------------------------------------------------------------------------
 
 // La ocultación es visual: los originales se conservan en el historial y para el agente.
 const emailText = new WeakMap();
-function maskEmails(text) {
-  return text.replace(/\b([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g, "$1***@$2");
-}
 function emailDisplay(el, text) {
   return el.dataset.emailsVisible === "true" ? text : maskEmails(text);
 }
@@ -2471,21 +2351,11 @@ const remoteView = (() => {
 // --- pestañas de casos ------------------------------------------------------------------------------------
 // Los casos abiertos, en el orden en que se abrieron. Se recuerdan en este navegador; abrir una sesión (a mano o
 // porque «seguir activa» saltó a ella) le agrega su pestaña.
-const TABS_KEY = "casebook-tabs";
 const MAX_TABS = 8;
-state.tabs = (() => {
-  try {
-    const ids = JSON.parse(localStorage.getItem(TABS_KEY) || "[]");
-    return Array.isArray(ids) ? ids.filter(Number.isInteger) : [];
-  } catch {
-    return [];
-  }
-})();
+state.tabs = prefs.tabs();
 
 function saveTabs() {
-  try {
-    localStorage.setItem(TABS_KEY, JSON.stringify(state.tabs));
-  } catch {}
+  prefs.saveTabs(state.tabs);
 }
 
 function openTab(id) {
@@ -2561,7 +2431,7 @@ const palette = (() => {
   const dialog = $("#palette");
   const input = $("#search");
   const COMMANDS = [
-    { label: "Nueva consulta en esta sesión", icon: "plus", when: () => state.current != null, run: () => window.manualEditor?.openNew() },
+    { label: "Nueva consulta en esta sesión", icon: "plus", when: () => state.current != null, run: () => casebook.ui.manualEditor?.openNew() },
     { label: "Resumen de la sesión", icon: "health", when: () => state.current != null, run: () => { router.go({ session: state.current }); selectCard(SUMMARY); } },
     { label: "Copiar la sesión en Markdown", icon: "copy", when: () => state.current != null, run: async () => {
       const md = await actions.exportMarkdown(state.current);
@@ -2684,7 +2554,7 @@ $("#m-back-case").addEventListener("click", () => {
   if (history.state?.mobile) history.back();
   else router.go({ session: state.current });
 });
-$("#m-new-query").addEventListener("click", () => window.manualEditor?.openNew());
+$("#m-new-query").addEventListener("click", () => casebook.ui.manualEditor?.openNew());
 $("#m-palette").addEventListener("click", () => palette.open());
 // «⋯» del caso: muestra las acciones de la sesión (resumen, consulta, card, Markdown) y el loop.
 $("#m-more").addEventListener("click", (e) => {

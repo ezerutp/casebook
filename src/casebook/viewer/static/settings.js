@@ -1,5 +1,5 @@
 // Ajustes: formulario sobre config.toml (GET/PUT /api/settings), estado de credenciales y tema del navegador.
-// Usa lo que define app.js: $, ICONS, action, esc, relTime, recheckHealth, health, applyTheme, storedTheme.
+// Usa lo que define app.js: $, ICONS, action, esc, relTime, recheckHealth, health; el modo lo guarda core/prefs.js.
 
 const FIELDS = {
   "loop.enabled": { label: "Activar Loop en nuevas investigaciones", help: "Las sesiones existentes conservan su propio toggle. Las revisiones adicionales consumen tokens." },
@@ -650,18 +650,13 @@ const settingsView = (() => {
       <div class="field-control"><div class="segmented" role="group" aria-label="Tema"></div></div>`;
     const seg = $(".segmented", row);
     const options = [["system", "Sistema"], ["light", "Claro"], ["dark", "Oscuro"]];
-    const paint = () => seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.theme === storedTheme())));
+    const paint = () => seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.theme === prefs.theme())));
     options.forEach(([value, label]) => {
       const b = document.createElement("button");
       b.dataset.theme = value;
       b.textContent = label;
       b.addEventListener("click", () => {
-        try {
-          localStorage.setItem(THEME_KEY, value);
-        } catch {
-          // sin almacenamiento: el tema vale solo hasta recargar
-        }
-        applyTheme(value);
+        prefs.setTheme(value);
         paint();
       });
       seg.append(b);
