@@ -193,6 +193,22 @@ def test_eventos_en_vivo_por_sse(open_page, viewer):
     assert page.errors == []
 
 
+def test_rafaga_de_eventos_en_vivo(open_page, viewer):
+    """Muchos eventos juntos llegan en lote (core/store.js): se dibujan todos y la cabecera cuenta bien."""
+    page = open_page()
+    page.wait_for_selector("#conn.live")
+    store, sid = viewer.store, viewer.ids["current"]
+    for i in range(40):
+        qid = f"burst{i:07d}"
+        live_query(store, sid, qid, purpose=f"Ráfaga {i}")
+        store.add_event(sid, "query.finished", {"duration_ms": 5, "rows": 1, "meta": {},
+                                               "result": {"columns": ["count"], "rows": [[i]]}}, qid)
+    page.wait_for_function("document.querySelectorAll('#timeline > li.row').length === 46")
+    page.wait_for_function("document.querySelector('#session-head .head-stats').textContent.startsWith('43 q')")
+    assert page.locator("#timeline > li.row[data-st='running']").count() == 0
+    assert page.errors == []
+
+
 def test_eventos_en_vivo_por_pedidos_si_el_sse_no_llega(open_page, viewer):
     """Un proxy que retiene el stream: el visor no recibe el «hello» y pasa a pedir /api/events."""
 

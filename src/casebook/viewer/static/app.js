@@ -79,7 +79,10 @@ const state = {
   sessionPage: 0,
   pagedFor: null,     // sesión cuya página ya se mostró, para saltar a la página de la sesión abierta
   current: null,      // id de la sesión mostrada
-  session: model.create(), // el modelo de la sesión mostrada (core/model.js): consultas, notas, borrador, stats…
+  // El modelo de la sesión mostrada (consultas, notas, borrador, stats…) vive en core/store.js.
+  get session() {
+    return store.state.session;
+  },
   // Lo que dibuja Consola para esa sesión (el dato vive en state.session):
   cards: new Map(),   // query_id -> {el, timer}: la tarjeta de cada consulta
   draftEls: new Map(), // card -> tarjeta del borrador
@@ -721,7 +724,7 @@ function resetSessionState() {
   state.cards.forEach((card) => clearInterval(card.timer));
   state.cards.clear();
   state.draftEls.clear();
-  state.session = model.create(state.current);
+  store.open(state.current);
   draftHistory.close();
   state.filter = { kind: "all", text: "" };
   state.focusNext = null;
@@ -787,7 +790,8 @@ async function openSession(id) {
 
   const events = await api.fetch(`/api/sessions/${id}/events`).then((r) => r.json());
   if (state.current !== id) return;
-  events.forEach((ev) => applyEvent(ev, false));
+  store.load(events);
+  store.flush(); // la sesión se dibuja ya: lo que sigue (enfocar la tarjeta de la dirección) la necesita
   state.session.runs.forEach((_, root) => renderRuns(root));
   // Un análisis que sigue en curso va primero también al abrir la sesión, no solo con los eventos en vivo.
   const running = runCard.pinned();
@@ -1199,11 +1203,36 @@ $("#sum-draft .see-draft").addEventListener("click", () => state.session.draft &
 
 // --- eventos ---------------------------------------------------------------------------------------------
 
-// Un evento de la sesión: primero el modelo (core/model.js), después lo que dibuja Consola a partir de él.
+// Un evento de la sesión va al store (core/store.js), que actualiza el modelo; Consola lo dibuja cuando el store le
+// entrega el lote (renderBatch).
 function applyEvent(ev, live = true) {
+  store.apply(ev, live);
+}
+
+store.subscribe(renderBatch);
+
+function renderBatch(batch) {
+  let live = false;
+  let summary = false;
+  for (const change of batch) {
+    if (change.kind !== "event" || change.ev.session_id !== state.current) continue;
+    renderEvent(change.ev, change.live);
+    if (change.live) {
+      live = true;
+      summary ||= change.summary;
+    }
+  }
+  if (live) {
+    renderHead();
+    if (summary) renderSummary();
+    applyFilters();
+  }
+}
+
+// Lo que dibuja Consola por un evento ya aplicado al modelo. El modelo puede ir adelantado (el lote trae eventos
+// posteriores): lo que depende del momento del evento sale de su payload.
+function renderEvent(ev, live) {
   const s = state.session;
-  const change = model.apply(s, ev);
-  if (!change) return;
   const touched = new Set();
   const add = (el) => {
     el.dataset.at ||= timeFmt.format(new Date(ev.ts));
@@ -1211,7 +1240,6 @@ function applyEvent(ev, live = true) {
     touched.add(el);
   };
   const p = ev.payload;
-  const q = ev.query_id ? s.queries.get(ev.query_id) : null;
   const card = ev.query_id ? state.cards.get(ev.query_id) : null;
 
   switch (ev.type) {
@@ -1330,8 +1358,9 @@ function applyEvent(ev, live = true) {
     case "query.denied": {
       if (!card) break;
       hideApproval(card);
-      setStatus(card.el, "running", q.decision === "approved" ? "corriendo" : "rechazando…");
-      addProgress(card, ev.ts, q.progress.at(-1).message);
+      const approved = ev.type === "query.approved";
+      setStatus(card.el, "running", approved ? "corriendo" : "rechazando…");
+      addProgress(card, ev.ts, approved ? "aprobada en el visor" : "rechazada en el visor");
       break;
     }
     case "query.rejected": {
@@ -1364,7 +1393,7 @@ function applyEvent(ev, live = true) {
       setStatus(card.el, "ok", "ok");
       $(".meta", card.el).textContent = metaText(p);
       renderKnowledgeLinks(card.el, p.knowledge);
-      renderResult(card.el, q.result);
+      renderResult(card.el, p.result);
       settleRun(ev.query_id);
       break;
     }
@@ -1389,12 +1418,6 @@ function applyEvent(ev, live = true) {
     touched.add(card.el);
   }
   touched.forEach((el) => syncRow(rows.get(el)));
-
-  if (live) {
-    renderHead();
-    if (change.summary) renderSummary();
-    applyFilters();
-  }
 }
 
 // --- consultas del ingeniero: repetir, editar y fijar desde la tarjeta ------------------------------------------

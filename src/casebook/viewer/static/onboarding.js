@@ -76,6 +76,7 @@ const onboarding = (() => {
     if (type === "slack") s.slack = 1;
     state.sessions = [...demo.sessions];
     applyEvent(ev, true);
+    store.flush(); // la guía anima la fila recién llegada: tiene que estar dibujada ya
     renderSessions();
     const el = queryId ? document.querySelector(`#timeline [data-key="${queryId}"]`) : $("#timeline").firstElementChild;
     if (el && state.current === sessionId && /^(query\.started|query\.rejected|note|draft|slack)$/.test(type)) {
