@@ -10,6 +10,7 @@ const SHELL = [
   "/static/styles.css",
   "/static/pwa.js",
   "/static/core/api.js",
+  "/static/core/model.js",
   "/static/tooltip.js",
   "/static/rich-copy.js",
   "/static/app.js",

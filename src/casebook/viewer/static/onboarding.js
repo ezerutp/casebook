@@ -331,7 +331,7 @@ const onboarding = (() => {
   async function showSession(id) {
     if (currentView() !== "sessions" || sessionFromHash() !== id) location.hash = `#/sessions/${id}`;
     const last = demo.events.get(id)?.at(-1)?.id || 0;
-    await waitFor(() => state.current === id && state.lastEventId >= last && $("#session-head .head-stats"));
+    await waitFor(() => state.current === id && state.session.lastEventId >= last && $("#session-head .head-stats"));
   }
 
   async function goView(hash, ready) {

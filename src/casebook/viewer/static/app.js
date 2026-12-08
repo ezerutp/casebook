@@ -69,9 +69,7 @@ const ICONS = {
   user: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>'),
   spark: svg('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>'),
 };
-const SERVICES = { os: "OpenSearch", cw: "CloudWatch", db: "MySQL" };
-const svcOf = (tool) => ({ os_: "os", cw_: "cw", db_: "db" })[tool?.slice(0, 3)] || null;
-const emptyStats = () => Object.fromEntries(Object.keys(SERVICES).map((k) => [k, { total: 0, running: 0, error: 0, rejected: 0, cost: 0 }]));
+const { SERVICES, svcOf } = model;
 
 const state = {
   meta: { version: "", jira_base_url: null, systems: [] },
@@ -81,19 +79,11 @@ const state = {
   sessionPage: 0,
   pagedFor: null,     // sesión cuya página ya se mostró, para saltar a la página de la sesión abierta
   current: null,      // id de la sesión mostrada
-  cards: new Map(),   // query_id -> {el, data, svc, sources}
-  stats: emptyStats(), // llamadas por servicio en la sesión actual
-  lastEventId: 0,     // último evento aplicado de la sesión actual
-  lastTs: null,       // hora del último evento de la sesión actual
-  waiting: 0,         // consultas esperando aprobación
-  notes: [],          // {key, text}
-  drafts: new Map(),
-  draft: null,        // el borrador más nuevo {key, card, text}
-  sources: new Map(), // "svc|nombre" -> {svc, name, total, errors}
+  session: model.create(), // el modelo de la sesión mostrada (core/model.js): consultas, notas, borrador, stats…
+  // Lo que dibuja Consola para esa sesión (el dato vive en state.session):
+  cards: new Map(),   // query_id -> {el, timer}: la tarjeta de cada consulta
+  draftEls: new Map(), // card -> tarjeta del borrador
   filter: { kind: "all", text: "" },
-  runs: new Map(),    // query_id original -> [query_id de sus repeticiones], en orden
-  pinned: new Set(),  // consultas fijadas en el visor
-  manual: [],         // consultas del ingeniero, en orden
   focusNext: null,    // la consulta manual recién lanzada: se enfoca al llegar su tarjeta
   selected: null,     // clave de la tarjeta que muestra el inspector, o SUMMARY para el resumen de la sesión
 };
@@ -299,8 +289,8 @@ function cardKeyFromHash() {
 // La tarjeta de una clave: un borrador se agrupa bajo la clave de su primera versión.
 function cardEl(key) {
   if (!key) return null;
-  const grouped = [...state.drafts.values()].find((d) => d.versions.some((v) => `e${v.id}` === key));
-  return grouped?.el || document.querySelector(`#cards > [data-key="${CSS.escape(key)}"]`)
+  const grouped = [...state.session.drafts.values()].find((d) => d.versions.some((v) => `e${v.id}` === key));
+  return (grouped && state.draftEls.get(grouped.card)) || document.querySelector(`#cards > [data-key="${CSS.escape(key)}"]`)
     || (cardModal.open ? $(`.modal-body > [data-key="${CSS.escape(key)}"]`, cardModal) : null);
 }
 
@@ -650,12 +640,13 @@ function linkQueryIds(el, text) {
   for (const m of text.matchAll(/\b(?:q\s+)?([0-9a-f]{12})\b/g)) {
     const id = m[1];
     const card = state.cards.get(id);
-    if (!card) continue;
+    const q = state.session.queries.get(id);
+    if (!card || !q) continue;
     const pill = document.createElement("button");
     pill.type = "button";
-    pill.className = `query-ref${card.svc ? ` svc-${card.svc}` : ""}`;
+    pill.className = `query-ref${q.svc ? ` svc-${q.svc}` : ""}`;
     pill.dataset.tip = `${$(".purpose", card.el).textContent} · ${id}`;
-    pill.innerHTML = `<span class="svc-icon" aria-hidden="true">${ICONS[card.svc] || ""}</span><span class="ref-tool"></span><span class="ref-id"></span>`;
+    pill.innerHTML = `<span class="svc-icon" aria-hidden="true">${ICONS[q.svc] || ""}</span><span class="ref-tool"></span><span class="ref-id"></span>`;
     $(".ref-tool", pill).textContent = $(".tool", card.el).textContent;
     $(".ref-id", pill).textContent = id.slice(0, 7);
     // La etiqueta del entorno de la tarjeta (PROD, QA…): una nota que compara entornos tiene que decir de cuál es
@@ -733,20 +724,12 @@ function action(url, body) {
 }
 
 function resetSessionState() {
+  state.cards.forEach((card) => clearInterval(card.timer));
   state.cards.clear();
-  state.lastEventId = 0;
-  state.lastTs = null;
-  state.waiting = 0;
-  state.stats = emptyStats();
-  state.notes = [];
-  state.draft = null;
-  state.drafts.clear();
+  state.draftEls.clear();
+  state.session = model.create(state.current);
   draftHistory.close();
-  state.sources = new Map();
   state.filter = { kind: "all", text: "" };
-  state.runs = new Map();
-  state.pinned = new Set();
-  state.manual = [];
   state.focusNext = null;
   state.selected = null;
   runCard.reset();
@@ -811,7 +794,7 @@ async function openSession(id) {
   const events = await api.fetch(`/api/sessions/${id}/events`).then((r) => r.json());
   if (state.current !== id) return;
   events.forEach((ev) => applyEvent(ev, false));
-  state.runs.forEach((_, root) => renderRuns(root));
+  state.session.runs.forEach((_, root) => renderRuns(root));
   // Un análisis que sigue en curso va primero también al abrir la sesión, no solo con los eventos en vivo.
   const running = runCard.pinned();
   if (running) $("#timeline").prepend(rows.get(running));
@@ -923,7 +906,8 @@ function renderHead() {
   $(".title", head).textContent = card || session.name;
   syncTitle();
   const opened = `abierta ${dateFmt.format(new Date(session.created_at))}`;
-  const last = state.lastTs ? ` · última actividad ${relTime(state.lastTs)}` : "";
+  const s = state.session;
+  const last = s.lastTs ? ` · última actividad ${relTime(s.lastTs)}` : "";
   $(".sub", head).textContent = card ? session.name : `${opened}${last}`;
   $(".sub", head).dataset.tip = card ? `${opened}${last}` : "";
   // El número sirve para decirle al agente (en el chat) sobre qué sesión trabajar.
@@ -935,32 +919,30 @@ function renderHead() {
   const jiraLink = $(".open-card", head);
   jiraLink.hidden = !(state.meta.jira_base_url && session.card);
   if (!jiraLink.hidden) jiraLink.href = state.meta.jira_base_url + encodeURIComponent(session.card);
-  const running = Object.values(state.stats).reduce((n, st) => n + st.running, 0);
+  const { total, running, bad } = model.totals(s);
   const badge = $(".badge", head);
   badge.hidden = !running && state.current !== state.analyzingSession;
-  badge.textContent = state.waiting ? "esperando aprobación" : running ? "en curso" : "analizando";
-  badge.classList.toggle("waiting", !!state.waiting);
+  badge.textContent = s.waiting ? "esperando aprobación" : running ? "en curso" : "analizando";
+  badge.classList.toggle("waiting", !!s.waiting);
 
   // «5 q · 18 s · 0 err»: lo de cada servicio (y el costo de CloudWatch) en el tooltip y en el resumen.
-  const total = Object.values(state.stats).reduce((n, st) => n + st.total, 0);
-  const bad = Object.values(state.stats).reduce((n, st) => n + st.error + st.rejected, 0);
-  const dur = state.lastTs ? shortDuration(session.created_at, state.lastTs) : "—";
+  const dur = s.lastTs ? shortDuration(session.created_at, s.lastTs) : "—";
   const stats = $(".head-stats", head);
   stats.innerHTML = `<span></span> · <span></span> · <span class="${bad ? "bad" : ""}"></span>`;
   stats.children[0].textContent = `${total} q`;
   stats.children[1].textContent = dur;
   stats.children[2].textContent = `${bad} err`;
   const lines = Object.entries(SERVICES).map(([svc, name]) => {
-    const st = state.stats[svc];
+    const st = s.stats[svc];
     const cost = svc === "cw" && st.cost ? ` · $${st.cost.toFixed(4)}` : "";
     const err = st.error + st.rejected ? ` · ${st.error + st.rejected} con error` : "";
     return `${name}: ${st.total}${cost}${err}`;
   });
-  stats.dataset.tip = `${lines.join("\n")}\nDuración: ${state.lastTs ? duration(session.created_at, state.lastTs) : "—"}\nClic: ver el resumen`;
+  stats.dataset.tip = `${lines.join("\n")}\nDuración: ${s.lastTs ? duration(session.created_at, s.lastTs) : "—"}\nClic: ver el resumen`;
   stats.setAttribute("aria-label", `${total} consultas, ${bad} con error. Ver el resumen de la sesión`);
 
   const tiles = Object.entries(SERVICES).map(([svc, name]) => {
-    const st = state.stats[svc];
+    const st = s.stats[svc];
     const parts = [`${st.total} ${st.total === 1 ? "consulta" : "consultas"}`];
     if (svc === "cw" && st.cost) parts.push(`$${st.cost.toFixed(4)}`);
     let value = esc(parts.join(" · "));
@@ -969,7 +951,7 @@ function renderHead() {
     if (errors) value += ` · <span class="bad">${errors} ${errors === 1 ? "error" : "errores"}</span>`;
     return statTile(svc, name, value, !st.total);
   });
-  tiles.push(statTile("clock", "Duración", esc(state.lastTs ? duration(session.created_at, state.lastTs) : "—"), false));
+  tiles.push(statTile("clock", "Duración", esc(s.lastTs ? duration(session.created_at, s.lastTs) : "—"), false));
   $("#sum-stats .stats").replaceChildren(...tiles);
   updateFilterCounts();
   renderLoop();
@@ -1145,45 +1127,12 @@ function applyFilters() {
 
 // --- resumen ---------------------------------------------------------------------------------------------
 
-// De dónde leyó una consulta: índice, log group o tablas. Para db_select se sacan las tablas del SQL.
-// La consulta trae params.env: va en el nombre (salvo «default», el de una fuente sin `environment`), así `lead`
-// de prod y `lead` de qa no se suman como si fueran la misma tabla.
-function sourcesOf(p) {
-  const svc = svcOf(p.tool);
-  const params = p.params || {};
-  const where = (name) => (svc !== "os" && params.env && params.env !== "default" ? `${name} (${params.env})` : name);
-  if (svc === "os" && params.index) return [{ svc, name: params.index }];
-  if (svc === "cw" && params.log_group) return [{ svc, name: where(params.log_group) }];
-  if (p.tool === "db_describe" && params.table) return [{ svc, name: where(params.table) }];
-  if (p.tool === "db_select") {
-    const sql = p.query || params.sql || "";
-    const names = new Set([...sql.matchAll(/\b(?:from|join)\s+`?([\w$.]+)`?/gi)].map((m) => m[1]));
-    return [...names].map((name) => ({ svc, name: where(name) }));
-  }
-  return [];
-}
-
-function addSources(list) {
-  for (const s of list) {
-    const key = `${s.svc}|${s.name}`;
-    const entry = state.sources.get(key) || { ...s, total: 0, errors: 0 };
-    entry.total += 1;
-    state.sources.set(key, entry);
-  }
-}
-
-function markSourceErrors(list) {
-  for (const s of list) {
-    const entry = state.sources.get(`${s.svc}|${s.name}`);
-    if (entry) entry.errors += 1;
-  }
-}
-
 function renderSummary() {
+  const s = state.session;
   const notes = $("#sum-notes");
-  notes.hidden = !state.notes.length;
+  notes.hidden = !s.notes.length;
   $(".sum-notes", notes).replaceChildren(
-    ...state.notes.map((n) => {
+    ...s.notes.map((n) => {
       const li = document.createElement("li");
       const a = document.createElement("a");
       a.href = `#/sessions/${state.current}/${n.key}`;
@@ -1194,22 +1143,22 @@ function renderSummary() {
   );
 
   const draft = $("#sum-draft");
-  draft.hidden = !state.draft;
-  if (state.draft) {
-    $(".draft-card", draft).textContent = state.draft.card;
-    $(".sum-draft-text", draft).textContent = state.draft.text;
+  draft.hidden = !s.draft;
+  if (s.draft) {
+    $(".draft-card", draft).textContent = s.draft.card;
+    $(".sum-draft-text", draft).textContent = s.draft.text;
   }
 
   const sources = $("#sum-sources");
-  sources.hidden = !state.sources.size;
+  sources.hidden = !s.sources.size;
   $(".sum-sources", sources).replaceChildren(
-    ...[...state.sources.values()].map((s) => {
+    ...[...s.sources.values()].map((src) => {
       const li = document.createElement("li");
-      li.className = `svc-${s.svc}`;
-      li.innerHTML = `<span class="svc-icon" aria-hidden="true">${ICONS[s.svc]}</span><span class="src"></span><span class="n"></span>`;
-      $(".src", li).textContent = s.name;
-      $(".src", li).dataset.tip = s.name;
-      $(".n", li).innerHTML = s.errors ? `${s.total} · <span class="bad">${s.errors} ✗</span>` : String(s.total);
+      li.className = `svc-${src.svc}`;
+      li.innerHTML = `<span class="svc-icon" aria-hidden="true">${ICONS[src.svc]}</span><span class="src"></span><span class="n"></span>`;
+      $(".src", li).textContent = src.name;
+      $(".src", li).dataset.tip = src.name;
+      $(".n", li).innerHTML = src.errors ? `${src.total} · <span class="bad">${src.errors} ✗</span>` : String(src.total);
       return li;
     })
   );
@@ -1222,19 +1171,7 @@ function syncSummary() {}
 // Al pie de la lista, fija: la conclusión de la sesión. Es la nota más nueva de session_finish («Conclusión…») o el
 // borrador más nuevo, el que sea más reciente; si no hay ninguno, la última nota.
 function conclusionNow() {
-  const FINISH = /^Conclusi[oó]n( provisional)?[ \t]*\n/;
-  const finals = state.notes.filter((n) => FINISH.test(n.text));
-  const last = (list) => list.at(-1) || null;
-  const fin = last(finals);
-  const draft = state.draft;
-  const keyId = (k) => Number(String(k).replace(/^e/, "")) || 0;
-  if (fin && (!draft || keyId(fin.key) > (draft.versions.at(-1)?.id || 0))) {
-    const provisional = FINISH.exec(fin.text)[1] != null;
-    return { key: fin.key, kind: provisional ? "provisional" : "final", text: fin.text.replace(FINISH, "").trim() };
-  }
-  if (draft) return { key: draft.key, kind: `borrador para ${draft.card}`, text: draft.text };
-  const note = last(state.notes);
-  return note ? { key: note.key, kind: "última nota", text: note.text } : null;
+  return model.conclusion(state.session);
 }
 
 function renderConclusion() {
@@ -1262,24 +1199,26 @@ async function copyDraft(button, text) {
 }
 
 document.querySelectorAll("#sum-draft .copy-draft").forEach((button) =>
-  button.addEventListener("click", (e) => state.draft && copyDraft(e.currentTarget, state.draft.text))
+  button.addEventListener("click", (e) => state.session.draft && copyDraft(e.currentTarget, state.session.draft.text))
 );
-$("#sum-draft .see-draft").addEventListener("click", () => state.draft && focusCard(state.draft.key));
+$("#sum-draft .see-draft").addEventListener("click", () => state.session.draft && focusCard(state.session.draft.key));
 
 // --- eventos ---------------------------------------------------------------------------------------------
 
+// Un evento de la sesión: primero el modelo (core/model.js), después lo que dibuja Consola a partir de él.
 function applyEvent(ev, live = true) {
-  if (ev.session_id !== state.current || ev.id <= state.lastEventId) return;
+  const s = state.session;
+  const change = model.apply(s, ev);
+  if (!change) return;
   const touched = new Set();
   const add = (el) => {
     el.dataset.at ||= timeFmt.format(new Date(ev.ts));
     prepend(el, live);
     touched.add(el);
   };
-  state.lastEventId = ev.id;
-  state.lastTs = ev.ts;
   const p = ev.payload;
-  let summary = false;
+  const q = ev.query_id ? s.queries.get(ev.query_id) : null;
+  const card = ev.query_id ? state.cards.get(ev.query_id) : null;
 
   switch (ev.type) {
     case "loop.updated": {
@@ -1295,8 +1234,6 @@ function applyEvent(ev, live = true) {
       $(".svc-icon", el).innerHTML = ICONS.note;
       $("time", el).textContent = timeFmt.format(new Date(ev.ts));
       linkQueryIds($(".note-text", el), p.text);
-      state.notes.push({ key: el.dataset.key, text: p.text });
-      summary = true;
       add(el);
       break;
     }
@@ -1304,18 +1241,9 @@ function applyEvent(ev, live = true) {
       runCard.apply(ev, p, live);
       if (runCard.current()) touched.add(runCard.current());
       break;
-    case "slack": {
-      const el = slackCard(ev, p);
-      // El análisis es la conclusión de la sesión, como una nota de Claude: va al panel de Conclusiones.
-      if (p.kind === "analysis") {
-        const r = p.result || {};
-        const text = [p.outcome_label, r.summary].filter(Boolean).join(" · ") || p.text;
-        state.notes.push({ key: el.dataset.key, text });
-        summary = true;
-      }
-      add(el);
+    case "slack":
+      add(slackCard(ev, p));
       break;
-    }
     case "health": {
       const el = document.createElement("li");
       const failing = p.checks.filter((c) => c.status === "fail").length;
@@ -1345,35 +1273,31 @@ function applyEvent(ev, live = true) {
       break;
     }
     case "draft": {
-      const card = p.card.trim().toUpperCase();
-      let draft = state.drafts.get(card);
-      if (!draft) {
-        const el = $("#tpl-draft").content.firstElementChild.cloneNode(true);
-        el.dataset.key = `e${ev.id}`;
+      const draft = s.drafts.get(p.card.trim().toUpperCase());
+      let el = state.draftEls.get(draft.card);
+      if (!el) {
+        el = $("#tpl-draft").content.firstElementChild.cloneNode(true);
+        el.dataset.key = draft.key;
         el.dataset.kind = "note";
         fillIcons(el);
         $(".svc-icon", el).innerHTML = ICONS.draft;
-        $(".draft-card", el).textContent = card;
-        draft = { el, key: el.dataset.key, card, versions: [], text: "" };
-        state.drafts.set(card, draft);
+        $(".draft-card", el).textContent = draft.card;
+        state.draftEls.set(draft.card, el);
         el.querySelectorAll(".copy-draft").forEach((button) =>
           button.addEventListener("click", (e) => copyDraft(e.currentTarget, draft.text))
         );
         $(".draft-history", el).addEventListener("click", () => openDraftHistory(draft));
         add(el);
       }
-      draft.versions.push(ev);
-      draft.text = p.text;
-      touched.add(draft.el);
-      $("time", draft.el).textContent = timeFmt.format(new Date(ev.ts));
-      $(".note-text", draft.el).textContent = p.text;
-      const history = $(".draft-history", draft.el);
-      history.hidden = draft.versions.length < 2;
-      history.textContent = `Editado · ${draft.versions.length} versiones`;
-      history.setAttribute("aria-label", `Ver historial de ${card}: ${draft.versions.length} versiones`);
-      if (draftHistory.open && draftHistory.dataset.card === card) renderDraftHistory(draft);
-      state.draft = draft;
-      summary = true;
+      touched.add(el);
+      $("time", el).textContent = timeFmt.format(new Date(ev.ts));
+      $(".note-text", el).textContent = draft.text;
+      const history = $(".draft-history", el);
+      const versions = draft.versions.length;
+      history.hidden = versions < 2;
+      history.textContent = `Editado · ${versions} versiones`;
+      history.setAttribute("aria-label", `Ver historial de ${draft.card}: ${versions} versiones`);
+      if (draftHistory.open && draftHistory.dataset.card === draft.card) renderDraftHistory(draft);
       break;
     }
     case "query.started": {
@@ -1391,14 +1315,8 @@ function applyEvent(ev, live = true) {
           if (!r.ok) btn.disabled = false;
         });
       }
-      const svc = svcOf(p.tool);
-      const sources = sourcesOf(p);
-      addSources(sources);
-      const card = { el, data: null, svc, sources, p, ts: ev.ts, rows: null, status: "running" };
-      state.cards.set(ev.query_id, card);
-      setupRuns(card, ev.query_id, p);
-      bump(svc, { total: 1, running: 1 });
-      summary = true;
+      state.cards.set(ev.query_id, { el, timer: null });
+      setupRuns(ev.query_id);
       add(el);
       if (state.focusNext === ev.query_id) {
         state.focusNext = null;
@@ -1406,29 +1324,20 @@ function applyEvent(ev, live = true) {
       }
       break;
     }
-    case "query.progress": {
-      const card = state.cards.get(ev.query_id);
-      if (!card) break;
-      addProgress(card, ev.ts, p.message);
+    case "query.progress":
+      if (card) addProgress(card, ev.ts, p.message);
       break;
-    }
-    case "query.approval_requested": {
-      const card = state.cards.get(ev.query_id);
+    case "query.approval_requested":
       if (!card) break;
       setStatus(card.el, "waiting", "esperando aprobación");
-      card.waiting = true;
-      state.waiting += 1;
       showApproval(card, ev);
       break;
-    }
     case "query.approved":
     case "query.denied": {
-      const card = state.cards.get(ev.query_id);
       if (!card) break;
       hideApproval(card);
-      const approved = ev.type === "query.approved";
-      setStatus(card.el, "running", approved ? "corriendo" : "rechazando…");
-      addProgress(card, ev.ts, approved ? "aprobada en el visor" : "rechazada en el visor");
+      setStatus(card.el, "running", q.decision === "approved" ? "corriendo" : "rechazando…");
+      addProgress(card, ev.ts, q.progress.at(-1).message);
       break;
     }
     case "query.rejected": {
@@ -1442,75 +1351,54 @@ function applyEvent(ev, live = true) {
       const err = $(".error", el);
       err.hidden = false;
       err.textContent = p.reason;
-      bump(svcOf(p.tool), { total: 1, rejected: 1 });
-      const sources = sourcesOf({ ...p, query: p.params?.sql });
-      addSources(sources);
-      markSourceErrors(sources);
-      summary = true;
       add(el);
       break;
     }
     case "query.pinned":
-    case "query.unpinned": {
-      if (ev.type === "query.pinned") state.pinned.add(ev.query_id);
-      else state.pinned.delete(ev.query_id);
-      const card = state.cards.get(ev.query_id);
+    case "query.unpinned":
       if (card) paintPin(card);
       break;
-    }
-    case "query.cancel_requested": {
-      const card = state.cards.get(ev.query_id);
+    case "query.cancel_requested":
       if (!card) break;
       setStatus(card.el, "running", "cancelando…");
       $(".cancel", card.el).disabled = true;
       break;
-    }
     case "query.finished": {
-      const card = state.cards.get(ev.query_id);
       if (!card) break;
       hideApproval(card);
       $(".cancel", card.el).hidden = true;
-      bump(card.svc, { running: -1, cost: Number(p.meta?.cost_usd || 0) });
       setStatus(card.el, "ok", "ok");
-      card.ms = p.duration_ms;
       $(".meta", card.el).textContent = metaText(p);
       renderKnowledgeLinks(card.el, p.knowledge);
-      card.data = p.result;
-      renderResult(card);
-      settleRun(card, ev.query_id, "ok", p.rows, live);
+      renderResult(card.el, q.result);
+      settleRun(ev.query_id);
       break;
     }
     case "query.failed": {
-      const card = state.cards.get(ev.query_id);
       if (!card) break;
       hideApproval(card);
       $(".cancel", card.el).hidden = true;
-      bump(card.svc, { running: -1, error: 1 });
       setStatus(card.el, "failed", "error");
-      card.ms = p.duration_ms;
       $(".meta", card.el).textContent = `${p.duration_ms} ms`;
       card.el.dataset.error = "1";
       const err = $(".error", card.el);
       err.hidden = false;
       err.textContent = p.error;
       renderKnowledgeLinks(card.el, p.knowledge);
-      markSourceErrors(card.sources);
-      settleRun(card, ev.query_id, "failed", null, live);
-      summary = true;
+      settleRun(ev.query_id);
       break;
     }
   }
 
-  const emailCard = state.cards.get(ev.query_id);
-  if (emailCard) {
-    refreshEmailVisibility(emailCard.el);
-    touched.add(emailCard.el);
+  if (card) {
+    refreshEmailVisibility(card.el);
+    touched.add(card.el);
   }
   touched.forEach((el) => syncRow(rows.get(el)));
 
   if (live) {
     renderHead();
-    if (summary) renderSummary();
+    if (change.summary) renderSummary();
     applyFilters();
   }
 }
@@ -1521,34 +1409,29 @@ const REPEATABLE = new Set(["os_search", "os_count", "db_select", "cw_query"]);
 const RUN_LABEL = { repeat: "repetida", edit: "editada", new: "nueva" };
 const RUN_ICON = { repeat: "refresh", edit: "edit", new: "plus" };
 
-function setupRuns(card, qid, p) {
+function setupRuns(qid) {
+  const q = state.session.queries.get(qid);
+  const card = state.cards.get(qid);
   const { el } = card;
-  const manual = p.origin === "manual";
-  el.dataset.origin = manual ? "manual" : "agent";
-  if (manual) {
+  const p = q.p;
+  el.dataset.origin = q.origin;
+  if (q.origin === "manual") {
     const pill = $(".origin-pill", el);
     pill.hidden = false;
-    pill.innerHTML = `<span class="btn-icon" aria-hidden="true">${ICONS[RUN_ICON[p.run_mode]] || ICONS.user}</span><span></span>`;
-    pill.lastChild.textContent = `Tú · ${RUN_LABEL[p.run_mode] || "manual"}`;
+    pill.innerHTML = `<span class="btn-icon" aria-hidden="true">${ICONS[RUN_ICON[q.runMode]] || ICONS.user}</span><span></span>`;
+    pill.lastChild.textContent = `Tú · ${RUN_LABEL[q.runMode] || "manual"}`;
     pill.dataset.tip = "La corriste tú desde el visor. El agente la ve como evidencia de la sesión.";
-    if (p.parent_query_id) {
+    if (q.parent) {
       const from = $(".run-from", el);
       from.hidden = false;
-      from.textContent = `de #${p.parent_query_id.slice(0, 6)}`;
+      from.textContent = `de #${q.parent.slice(0, 6)}`;
       from.dataset.tip = "Ir a la consulta de la que salió";
-      from.addEventListener("click", () => focusCard(p.parent_query_id));
-      const parent = state.cards.get(p.parent_query_id);
+      from.addEventListener("click", () => focusCard(q.parent));
+      const parent = state.cards.get(q.parent);
       if (parent) parent.el.dataset.hasManual = "1";
     }
-    state.manual.push(qid);
   }
-  // Las repeticiones se agrupan bajo la original (las ediciones son otra consulta: solo la enlazan).
-  card.root = manual && p.run_mode === "repeat" && p.parent_query_id ? p.parent_query_id : null;
-  if (card.root) {
-    if (!state.runs.has(card.root)) state.runs.set(card.root, []);
-    state.runs.get(card.root).push(qid);
-    renderRuns(card.root);
-  }
+  if (q.root) renderRuns(q.root);
 
   const can = REPEATABLE.has(p.tool);
   el.querySelectorAll(".repeat").forEach((btn) => {
@@ -1563,18 +1446,19 @@ function setupRuns(card, qid, p) {
   paintPin(card);
 }
 
-function settleRun(card, qid, status, rows, live) {
-  card.status = status;
-  card.rows = rows;
-  card.el.querySelectorAll(".repeat").forEach((b) => (b.disabled = false));
-  const root = card.root || (state.runs.has(qid) ? qid : null);
+// La consulta terminó (bien o con error): se puede repetir, y se actualizan sus ejecuciones y comparaciones.
+function settleRun(qid) {
+  const s = state.session;
+  const q = s.queries.get(qid);
+  state.cards.get(qid).el.querySelectorAll(".repeat").forEach((b) => (b.disabled = false));
+  const root = q.root || (s.runs.has(qid) ? qid : null);
   if (root) renderRuns(root);
-  compareWithParent(card);
-  state.runs.get(qid)?.forEach((id) => compareWithParent(state.cards.get(id)));
+  compareWithParent(qid);
+  s.runs.get(qid)?.forEach((id) => compareWithParent(id));
 }
 
 function paintPin(card) {
-  const pinned = state.pinned.has(card.el.dataset.key);
+  const pinned = state.session.pinned.has(card.el.dataset.key);
   card.el.dataset.pinned = pinned ? "1" : "";
   const btn = $(".pin", card.el);
   btn.setAttribute("aria-pressed", String(pinned));
@@ -1589,8 +1473,9 @@ function deltaText(rows, base) {
 
 // «Ejecuciones» en la original y en cada repetición: quién, cuándo, cuántas filas y la diferencia con la primera.
 function renderRuns(root) {
-  const base = state.cards.get(root);
-  const ids = [root, ...(state.runs.get(root) || [])].filter((id) => state.cards.has(id));
+  const s = state.session;
+  const base = s.queries.get(root);
+  const ids = [root, ...(s.runs.get(root) || [])].filter((id) => state.cards.has(id) && s.queries.has(id));
   if (!base || ids.length < 2) return;
   for (const owner of ids) {
     const box = $(".runs", state.cards.get(owner).el);
@@ -1599,11 +1484,11 @@ function renderRuns(root) {
     label.className = "runs-label";
     label.textContent = "Ejecuciones";
     box.replaceChildren(label, ...ids.map((id, i) => {
-      const c = state.cards.get(id);
+      const c = s.queries.get(id);
       const chip = document.createElement("button");
       chip.className = `run-chip ${c.status}`;
       chip.setAttribute("aria-current", String(id === owner));
-      const who = c.p.origin === "manual" ? "tú" : "agente";
+      const who = c.origin === "manual" ? "tú" : "agente";
       const result = c.status === "running" ? "corriendo" : c.status === "failed" ? "error" : `${c.rows} filas`;
       const delta = i && c.status === "ok" && base.status === "ok" ? deltaText(c.rows, base.rows) : "";
       chip.innerHTML = `<b></b><span class="run-meta"></span>${delta ? '<span class="run-delta"></span>' : ""}`;
@@ -1622,13 +1507,16 @@ function renderRuns(root) {
 
 // Contra la consulta de origen (repetida o editada): qué filas son nuevas y cuáles ya no están. La clave de fila
 // es _id (OpenSearch), id (MySQL) o @ptr (CloudWatch) si están en las dos; si no, la fila entera.
-function compareWithParent(card) {
-  if (!card?.data || !card.p.parent_query_id) return;
-  const parent = state.cards.get(card.p.parent_query_id);
-  if (!parent?.data) return;
+function compareWithParent(qid) {
+  const s = state.session;
+  const q = s.queries.get(qid);
+  const card = state.cards.get(qid);
+  if (!q?.result || !q.parent || !card) return;
+  const parent = s.queries.get(q.parent);
+  if (!parent?.result) return;
   const box = $(".run-diff", card.el);
-  const a = parent.data, b = card.data;
-  const short = `#${card.p.parent_query_id.slice(0, 6)}`;
+  const a = parent.result, b = q.result;
+  const short = `#${q.parent.slice(0, 6)}`;
   box.hidden = false;
   // Un solo número (un conteo): «7 → 9».
   if (a.rows.length === 1 && b.rows.length === 1 && a.columns.length === 1 && b.columns.length === 1 &&
@@ -1692,7 +1580,7 @@ async function repeatQuery(qid, windowMode, btn) {
 
 async function togglePin(qid, btn) {
   btn.disabled = true;
-  const r = await action(`/api/queries/${qid}/pin`, { pinned: !state.pinned.has(qid) });
+  const r = await action(`/api/queries/${qid}/pin`, { pinned: !state.session.pinned.has(qid) });
   btn.disabled = false;
   if (!r.ok) notice("No se pudo fijar", await errorText(r), "fail");
 }
@@ -1753,10 +1641,6 @@ function showApproval(card, ev) {
 function hideApproval(card) {
   clearInterval(card.timer);
   $(".approval", card.el).hidden = true;
-  if (card.waiting) {
-    card.waiting = false;
-    state.waiting -= 1;
-  }
 }
 
 function queryCard(ev, p) {
@@ -1826,14 +1710,14 @@ function syncRow(row) {
     if (el.dataset[k] !== undefined) row.dataset[k] = el.dataset[k];
     else delete row.dataset[k];
   }
-  const q = state.cards.get(el.dataset.key);
+  const q = state.session.queries.get(el.dataset.key);
   const cls = el.classList;
   let st = "ok", svc = el.dataset.kind || "", env = "", text = "", rowsN = "", ms = "", meta = "";
   if (q) {
     st = el.dataset.status || q.status;
-    svc = q.svc || q.p.tool;
-    env = q.p.params?.env && q.p.params.env !== "default" ? q.p.params.env : "";
-    text = q.p.purpose || q.p.tool;
+    svc = q.svc || q.tool;
+    env = q.env || "";
+    text = q.purpose || q.tool;
     rowsN = q.status === "ok" && q.rows != null ? String(q.rows) : "";
     ms = msText(q.ms);
     const secs = q.ms == null ? "" : q.ms >= 1000 ? `${(q.ms / 1000).toFixed(1)} s` : `${q.ms} ms`;
@@ -1975,12 +1859,6 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-function bump(svc, delta) {
-  if (!svc) return;
-  const st = state.stats[svc];
-  for (const [k, v] of Object.entries(delta)) st[k] += v;
-}
-
 function setStatus(el, cls, label) {
   el.dataset.status = cls;
   const s = $(".status", el);
@@ -2065,8 +1943,7 @@ function wireResult(el) {
   );
 }
 
-function renderResult(card) {
-  const { el, data } = card;
+function renderResult(el, data) {
   $(".result", el).hidden = false;
   const tables = [{ name: data.tables?.length ? "resultado" : "", columns: data.columns, rows: data.rows }, ...(data.tables || [])];
   const raw = data.raw ?? data.rows.map((r) => Object.fromEntries(data.columns.map((c, i) => [c, r[i]])));
@@ -2668,7 +2545,7 @@ function closeTab(id) {
 // El punto de la pestaña: ámbar si está en curso o analizándose, rojo si tuvo errores, verde si no.
 function tabTone(s) {
   if (s.id === state.analyzingSession) return "running";
-  if (s.id === state.current && Object.values(state.stats).some((st) => st.running)) return "running";
+  if (s.id === state.current && model.totals(state.session).running > 0) return "running";
   return s.errors ? "fail" : "ok";
 }
 
@@ -2858,7 +2735,7 @@ const M_FILTERS = [
 ];
 
 function caseState(s) {
-  if (s.id === state.analyzingSession || (s.id === state.current && Object.values(state.stats).some((st) => st.running)))
+  if (s.id === state.analyzingSession || (s.id === state.current && model.totals(state.session).running > 0))
     return { label: "en curso", tone: "running" };
   if (s.errors) return { label: "con errores", tone: "fail" };
   if (["completed", "stopped"].includes(s.loop?.status)) return { label: "cerrado", tone: "closed" };
