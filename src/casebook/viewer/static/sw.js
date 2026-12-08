@@ -12,6 +12,7 @@ const SHELL = [
   "/static/core/api.js",
   "/static/core/model.js",
   "/static/core/stream.js",
+  "/static/core/router.js",
   "/static/tooltip.js",
   "/static/rich-copy.js",
   "/static/app.js",

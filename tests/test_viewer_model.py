@@ -109,3 +109,33 @@ def test_analisis_de_slack_es_una_nota():
                                "result": {"summary": "era la integración"}}),
                ev(2, "slack", {"kind": "message", "text": "ayuda"})], "s.notes")
     assert out == [{"key": "e1", "text": "Resuelto · era la integración"}]
+
+
+def router(expr: str):
+    """Evalúa `expr` con core/router.js cargado (sin navegador: solo parse y href)."""
+    script = f"""
+const vm = require("vm");
+const fs = require("fs");
+const ctx = {{ location: {{ hash: "" }}, window: {{ addEventListener() {{}} }}, history: {{}} }};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync({json.dumps(str(STATIC / "core" / "router.js"))}, "utf8") + "\\nthis.router = router;", ctx);
+process.stdout.write(JSON.stringify((() => {{ const router = ctx.router; return {expr}; }})()));
+"""
+    return json.loads(subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=True).stdout)
+
+
+@pytest.mark.parametrize("hash,route", [
+    ("", {"view": "sessions", "session": None, "card": None, "item": None}),
+    ("#/sessions", {"view": "sessions", "session": None, "card": None, "item": None}),
+    ("#/sessions/12", {"view": "sessions", "session": 12, "card": None, "item": None}),
+    ("#/sessions/12/a1b2c3d4e5f6", {"view": "sessions", "session": 12, "card": "a1b2c3d4e5f6", "item": None}),
+    ("#/sessions/12/resumen", {"view": "sessions", "session": 12, "card": "resumen", "item": None}),
+    ("#/settings/remote", {"view": "settings", "session": None, "card": None, "item": "remote"}),
+    ("#/skills/hyros%20support", {"view": "skills", "session": None, "card": None, "item": "hyros support"}),
+    ("#/otra-cosa", {"view": "sessions", "session": None, "card": None, "item": None}),
+])
+def test_router_lee_la_direccion_y_la_vuelve_a_armar(hash, route):
+    out = router(f"[router.parse({json.dumps(hash)}), router.href(router.parse({json.dumps(hash)}))]")
+    assert out[0] == route
+    if hash.startswith("#/") and hash != "#/otra-cosa":
+        assert out[1] == hash

@@ -275,16 +275,10 @@ function goSessionPage(delta) {
 $("#pager-prev").addEventListener("click", () => goSessionPage(-1));
 $("#pager-next").addEventListener("click", () => goSessionPage(1));
 
-function sessionFromHash() {
-  const m = location.hash.match(/^#\/sessions\/(\d+)/);
-  return m ? Number(m[1]) : null;
-}
-
-// #/sessions/12/<clave> apunta a una tarjeta: el query_id de una consulta o "e<id>" de una nota o borrador.
-function cardKeyFromHash() {
-  const m = location.hash.match(/^#\/sessions\/\d+\/([\w-]+)/);
-  return m ? m[1] : null;
-}
+// La dirección la lee core/router.js: #/sessions/12/<clave> apunta a una tarjeta (el query_id de una consulta o
+// "e<id>" de una nota o borrador).
+const sessionFromHash = () => router.current().session;
+const cardKeyFromHash = () => router.current().card;
 
 // La tarjeta de una clave: un borrador se agrupa bajo la clave de su primera versión.
 function cardEl(key) {
@@ -1816,11 +1810,8 @@ function selectCard(key, { quiet = false } = {}) {
   showInspector();
   if (state.selected !== prev) $("#inspector").scrollTop = 0;
   if (!quiet && state.current != null && currentView() === "sessions") {
-    const hash = `#/sessions/${state.current}${state.selected ? `/${state.selected}` : ""}`;
-    if (location.hash !== hash) {
-      if (isMobile() && state.selected) history.pushState({ mobile: true }, "", hash);
-      else history.replaceState(null, "", hash);
-    }
+    const push = isMobile() && !!state.selected;
+    router.replace({ session: state.current, card: state.selected }, { push, state: push ? { mobile: true } : null });
     setMobileScreen();
   }
 }
@@ -2221,7 +2212,7 @@ async function handleStreamEvent(ev) {
     await loadSessions();
     if ($("#follow").checked || state.current == null) {
       // En Ajustes no se cambia de pantalla: la sesión nueva queda lista para cuando vuelva.
-      if (currentView() === "sessions") location.hash = `#/sessions/${ev.session_id}`;
+      if (currentView() === "sessions") router.go({ session: ev.session_id });
       else await openSession(ev.session_id);
       return;
     }
@@ -2247,12 +2238,7 @@ async function handleStreamEvent(ev) {
 
 // --- pantallas: #/sessions/<id>[/<tarjeta>] y #/settings ------------------------------------------------
 
-function currentView() {
-  if (location.hash.startsWith("#/settings")) return "settings";
-  if (location.hash.startsWith("#/knowledge")) return "knowledge";
-  if (location.hash.startsWith("#/skills")) return "skills";
-  return "sessions";
-}
+const currentView = () => router.current().view;
 
 function showView(view) {
   $("#sessions-view").hidden = view !== "sessions";
@@ -2294,14 +2280,14 @@ function route() {
   setMobileScreen();
   if (id == null) {
     // "#/sessions" a secas (el link del rail): en escritorio vuelve a la sesión abierta; en mobile es la lista.
-    if (state.current != null && !isMobile()) history.replaceState(null, "", `#/sessions/${state.current}`);
+    if (state.current != null && !isMobile()) router.replace({ session: state.current });
     return;
   }
   if (id !== state.current) openSession(id);
   else if (cardKeyFromHash()) focusCard(cardKeyFromHash());
 }
 
-window.addEventListener("hashchange", route);
+router.onChange(route);
 
 // Los "hace X min" envejecen solos.
 setInterval(() => {
@@ -2497,9 +2483,9 @@ function closeTab(id) {
   saveTabs();
   if (id !== state.current) return renderTabs();
   const next = state.tabs[i] ?? state.tabs[i - 1];
-  if (next != null) location.hash = `#/sessions/${next}`;
+  if (next != null) router.go({ session: next });
   else {
-    history.replaceState(null, "", "#/sessions");
+    router.replace({});
     openSession(null);
   }
 }
@@ -2556,7 +2542,7 @@ const palette = (() => {
   const input = $("#search");
   const COMMANDS = [
     { label: "Nueva consulta en esta sesión", icon: "plus", when: () => state.current != null, run: () => window.manualEditor?.openNew() },
-    { label: "Resumen de la sesión", icon: "health", when: () => state.current != null, run: () => { location.hash = `#/sessions/${state.current}`; selectCard(SUMMARY); } },
+    { label: "Resumen de la sesión", icon: "health", when: () => state.current != null, run: () => { router.go({ session: state.current }); selectCard(SUMMARY); } },
     { label: "Copiar la sesión en Markdown", icon: "copy", when: () => state.current != null, run: async () => {
       const md = await api.fetch(`/api/sessions/${state.current}/export.md`).then((r) => r.text());
       await navigator.clipboard.writeText(md);
@@ -2566,9 +2552,9 @@ const palette = (() => {
     { label: "Encender el visor remoto", icon: "external", when: () => !remoteView.active, run: () => remoteView.start() },
     { label: "Visor remoto: link y apagar", icon: "external", when: () => remoteView.active, run: () => popovers.show($("#remote-pop"), $("#sb-remote")) },
     { label: "Slack: vigilancia y análisis", icon: "slack", when: () => !$("#sb-slack").hidden, run: () => popovers.show($("#slack-pop"), $("#sb-slack")) },
-    { label: "Conocimiento", icon: "db", run: () => (location.hash = "#/knowledge") },
-    { label: "Skills", icon: "skills", run: () => (location.hash = "#/skills") },
-    { label: "Ajustes", icon: "settings", run: () => (location.hash = "#/settings") },
+    { label: "Conocimiento", icon: "db", run: () => router.go({ view: "knowledge" }) },
+    { label: "Skills", icon: "skills", run: () => router.go({ view: "skills" }) },
+    { label: "Ajustes", icon: "settings", run: () => router.go({ view: "settings" }) },
   ];
 
   function renderCommands() {
@@ -2676,7 +2662,7 @@ mobileQuery.addEventListener("change", () => {
 // «‹ SUP-42»: si se llegó desde el caso, atrás; si se abrió el link directo, al caso.
 $("#m-back-case").addEventListener("click", () => {
   if (history.state?.mobile) history.back();
-  else location.hash = `#/sessions/${state.current}`;
+  else router.go({ session: state.current });
 });
 $("#m-new-query").addEventListener("click", () => window.manualEditor?.openNew());
 $("#m-palette").addEventListener("click", () => palette.open());
@@ -2867,7 +2853,7 @@ $("#m-search").addEventListener("input", (e) => {
   await loadSessions();
   const id = sessionFromHash() ?? state.sessions[0]?.id ?? null;
   if (id != null && currentView() === "sessions" && sessionFromHash() == null && !isMobile()) {
-    history.replaceState(null, "", `#/sessions/${id}`);
+    router.replace({ session: id });
   }
   showView(currentView());
   await openSession(id);
