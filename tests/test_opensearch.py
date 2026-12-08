@@ -298,3 +298,61 @@ def test_emails_remain_distinguishable_without_allowlist():
     assert result['rows'] == [['ana@example.com'], ['alberto@example.com']]
     assert result['message'] == 'Contact ana@example.com; access_token=[REDACTED]'
     assert result['password'] == '[REDACTED]'
+
+
+def test_html_403_means_the_session_was_revoked(monkeypatch):
+    """El dominio responde un 403 en HTML cuando el ID-TOKEN no vale (refresh token revocado)."""
+    import httpx
+
+    page = httpx.Response(403, headers={"content-type": "text/html"}, text="<html>403 Forbidden</html>")
+    client = _client_with_responses(monkeypatch, [page])
+    with pytest.raises(backend.SessionExpired, match="casebook login os"):
+        anyio.run(client.request, "GET", "_cat/indices")
+
+
+def test_json_403_is_an_opensearch_permission_error(monkeypatch):
+    import httpx
+
+    denied = httpx.Response(403, json={"error": {"type": "security_exception", "reason": "no permissions"}})
+    client = _client_with_responses(monkeypatch, [denied])
+    with pytest.raises(backend.OpenSearchError, match="security_exception"):
+        anyio.run(client.request, "GET", "_cat/indices")
+
+
+def test_renewing_request_takes_the_lock_and_uses_the_latest_cookie(monkeypatch):
+    """Cuando el pedido va a renovar la sesión: con el lock tomado y la cookie que haya en el keyring al entrar."""
+    import base64
+    import contextlib
+    import json
+    import time
+
+    import httpx
+
+    def jwt(exp):
+        return "h." + base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode().rstrip("=") + ".s"
+
+    expiring = f"ID-TOKEN={jwt(time.time() + 10)}; REFRESH-TOKEN=r1"
+    renewed = f"ID-TOKEN={jwt(time.time() + 3600)}; REFRESH-TOKEN=r2"
+    keyring = [expiring]
+    sent, events = [], []
+
+    @contextlib.contextmanager
+    def lock(system, timeout_s=90):
+        events.append("lock")
+        keyring[0] = renewed  # mientras esperaba el lock, otro proceso renovó
+        yield
+        events.append("unlock")
+
+    monkeypatch.setattr(backend.credentials, "session_lock", lock)
+    monkeypatch.setattr(backend.credentials, "get_cookie", lambda system: keyring[0])
+    monkeypatch.setattr(backend.credentials, "refresh_from_response", lambda *a: events.append("saved"))
+
+    def handler(request):
+        sent.append(request.headers["cookie"])
+        return httpx.Response(200, json={})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(backend.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler)))
+    anyio.run(backend.OpenSearchClient(acme(), "prod").request, "GET", "_cat/indices")
+    assert sent == [renewed]  # nunca el REFRESH-TOKEN r1, que el otro ya gastó
+    assert events == ["lock", "saved", "unlock"]

@@ -99,21 +99,34 @@ def check_opensearch(cfg: Config, env: str, heal: bool = True) -> list[Check]:
 
     progress("revisando la sesión…")
     url = f"https://127.0.0.1:{target.tunnel_port}/_dashboards/api/v1/configuration/account"
-    try:
+
+    def probe(cookie: str) -> httpx.Response:
         with httpx.Client(timeout=15) as client:
             resp = client.get(
                 url, headers={"host": target.domain, "cookie": cookie}, extensions={"sni_hostname": target.domain}
             )
+        credentials.refresh_from_response(system, cookie, set_cookies(resp))
+        return resp
+
+    try:
+        if credentials.needs_refresh(cookie):
+            # Este chequeo renueva la sesión: con el lock y la cookie al día, como las consultas.
+            with credentials.session_lock(system):
+                resp = probe(credentials.get_cookie(system) or cookie)
+        else:
+            resp = probe(cookie)
     except httpx.TimeoutException:
         checks.append(Check(name, FAIL, f"OpenSearch no respondió a tiempo por el túnel `{target.ssh_host}`; corre `casebook doctor` de nuevo"))
         return checks
     except httpx.HTTPError as exc:
         checks.append(Check(name, FAIL, f"error de conexión: {exc}"))
         return checks
-    credentials.refresh_from_response(system, cookie, set_cookies(resp))
+    except TimeoutError as exc:
+        checks.append(Check(name, WARN, str(exc)))
+        return checks
     status, detail = session_status(resp)
     if status != OK:
-        detail += f". Haz login en Dashboards y corre `casebook login {system.id}`"
+        detail += f". Corre `casebook login {system.id}` (abre una ventana de Chrome aparte)"
     checks.append(Check(name, status, detail))
     return checks
 

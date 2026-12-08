@@ -1445,7 +1445,7 @@ class SessionsPage(Page):
             w["button"].setEnabled(s == system)
         w = self.rows[system]
         w["chip"].hide()
-        mode = "extension" if native_host.connected() else "window"
+        mode = "extension" if native_host.connected() and steps.extension_login(system) else "window"
         w["waiting_text"].setText("Esperando tu Chrome…" if mode == "extension" else "Esperando la ventana de Chrome…")
         w["waiting"].show()
         w["spinner"].start()

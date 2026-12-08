@@ -677,6 +677,12 @@ def login_systems() -> list[systems.System]:
     return systems.browser_systems(config.load())
 
 
+def extension_login(system_id: str) -> bool:
+    """La sesión de este sistema la entrega la extensión; si no, el login abre una ventana aparte."""
+    cfg = config.load()
+    return systems.extension_login(systems.get(cfg, system_id))
+
+
 def login(system_id: str, timeout_s: int = 300, **kwargs) -> int:
     from .. import login as login_
 

@@ -56,14 +56,23 @@ def test_targets_come_from_config_and_mark_the_extension_connected():
     assert not native_host.connected()
     reply = native_host.handle(acme(), {"type": "targets"})
     by_system = {t["system"]: t for t in reply["targets"]}
-    assert set(by_system) == {"os", "os-archive", "cw"}
+    # OpenSearch (Dashboards) no: su sesión no se comparte con tu Chrome, se inicia en una ventana aparte.
+    assert set(by_system) == {"cw"}
     assert by_system["cw"] == {"system": "cw", "app_host": "logs.acme.example",
                                "cookie_url": "https://api-logs.acme.example/me",
                                "origins": ["https://*.acme.example/*", "https://api-logs.acme.example/*", "https://logs.acme.example/*"],
                                "url": by_system["cw"]["url"]}
     assert by_system["cw"]["url"].startswith("https://logs.acme.example")
-    assert by_system["os"]["app_host"] == acme().opensearch["prod"].domain
     assert native_host.connected()
+
+
+def test_session_that_is_not_shared_with_chrome_is_refused(keyring_, monkeypatch):
+    """Una extensión con la lista vieja manda la sesión de OpenSearch: no se prueba ni se guarda."""
+    monkeypatch.setattr(native_host.httpx if hasattr(native_host, "httpx") else httpx, "Client",
+                        lambda **kw: pytest.fail("no debe hacer ningún pedido con esa cookie"))
+    reply = native_host.handle(acme(), {"type": "cookies", "system": "os", "cookie": "ID-TOKEN=x; REFRESH-TOKEN=y"})
+    assert not reply["ok"] and "casebook login os" in reply["detail"]
+    assert keyring_ == {}
 
 
 def test_valid_cookie_is_saved_and_rejected_one_keeps_previous(keyring_, web_logs):
