@@ -32,39 +32,8 @@
   --list-w: clamp(420px, 36vw, 560px);
 }
 
-/* Oscuro: el de la Consola por defecto (data-theme="dark" desde app.js) y el del sistema si en Ajustes se elige
-   «Sistema» (sin data-theme). */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-  color-scheme: dark;
-    --bg: #0a0a0b;
-    --panel: #141416;
-    --surface-2: #1b1b1f;
-    --border: #232327;
-    --text: #ededed;
-    --muted: #8e8e93;
-    --accent: #ffb224;
-    --accent-fill: #ffb224;
-    --on-accent: #0a0a0b;
-    --accent-soft: #2e2410;
-    --accent-solid: #ffb224;
-    --ok: #4ade80;
-    --ok-soft: #10261a;
-    --run: #ffb224;
-    --run-soft: #2e2410;
-    --fail: #f87171;
-    --fail-soft: #2c1414;
-    --code-bg: #1b1b1f;
-    --note-bg: #1d1a10;
-    --note-border: #3a3220;
-    --svc-os: #22d3ee;
-    --svc-cw: #fb923c;
-    --svc-db: #a78bfa;
-    --svc-note: #fde68a;
-    --svc-slack: #f472b6;
-  }
-}
-
+/* Oscuro: el de la Consola por defecto. data-theme siempre trae el modo efectivo (con «Sistema», el del sistema
+   operativo): lo ponen el script del <head> y applyTheme en app.js. */
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #0a0a0b;

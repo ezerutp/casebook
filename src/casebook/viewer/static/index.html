@@ -15,6 +15,16 @@
   <meta name="apple-mobile-web-app-title" content="casebook">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="/static/styles.css">
+  <script>
+    // El modo efectivo antes del primer pintado (app.js lo mantiene al día): el elegido en Ajustes o, con «Sistema»,
+    // el del sistema operativo. Sin elección, oscuro.
+    (function () {
+      var theme = "dark";
+      try { theme = localStorage.getItem("casebook-theme") || "dark"; } catch (e) {}
+      if (theme !== "light" && theme !== "dark") theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
 </head>
 <body>
   <section class="down" id="down" role="alertdialog" aria-modal="true" aria-labelledby="down-title" aria-describedby="down-text" hidden>

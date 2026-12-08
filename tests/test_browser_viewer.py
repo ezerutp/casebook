@@ -333,6 +333,34 @@ def test_ajustes_cambia_el_tema_y_guarda(open_page, viewer):
     assert page.errors == []
 
 
+def test_sistema_pone_data_theme_y_sigue_al_sistema_en_vivo(open_page, viewer):
+    """«Sistema» también deja data-theme (el modo efectivo): las paletas no dependen de @media."""
+    page = open_page(theme="system", before=lambda p: p.emulate_media(color_scheme="light"))
+    assert page.evaluate("document.documentElement.dataset.theme") == "light"
+    page.emulate_media(color_scheme="dark")
+    page.wait_for_function("document.documentElement.dataset.theme === 'dark'")
+    assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()") == "#0a0a0b"
+    assert page.errors == []
+
+
+@pytest.mark.parametrize("stored,system,expected", [
+    (None, "light", "dark"), ("light", "dark", "light"), ("system", "dark", "dark"), ("system", "light", "light"),
+])
+def test_el_modo_esta_puesto_sin_esperar_a_app_js(chromium, viewer, stored, system, expected):
+    """El script del <head> pone data-theme antes del primer pintado: sin app.js, el modo ya está."""
+    context = chromium.new_context(color_scheme=system)
+    try:
+        if stored:
+            context.add_init_script(f'localStorage.setItem("casebook-theme", "{stored}");')
+        page = context.new_page()
+        page.route("**/static/*.js", lambda route: route.fulfill(status=200, body="",
+                                                                 headers={"content-type": "text/javascript"}))
+        page.goto(viewer.url + "/")
+        assert page.evaluate("document.documentElement.dataset.theme") == expected
+    finally:
+        context.close()
+
+
 def test_conocimiento_y_skills(open_page, viewer):
     page = open_page("/#/knowledge")
     page.locator("#knowledge-view").wait_for(state="visible")

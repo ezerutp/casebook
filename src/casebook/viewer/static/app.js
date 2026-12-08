@@ -5,19 +5,24 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 
 // Tema elegido en Ajustes (solo este navegador). Sin elección, oscuro: el de la Consola. «Sistema» sigue al modo
-// claro u oscuro del sistema operativo.
+// claro u oscuro del sistema operativo. data-theme siempre dice el modo efectivo ("dark" o "light"), también con
+// «Sistema»: así cada paleta se escribe una sola vez en el CSS. El script del <head> lo pone antes del primer pintado.
 const THEME_KEY = "casebook-theme";
 const THEME_COLORS = { light: "#f6f6f7", dark: "#0a0a0b" };
+const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+function effectiveTheme(theme) {
+  return theme === "light" || theme === "dark" ? theme : systemDark.matches ? "dark" : "light";
+}
 function applyTheme(theme) {
   const forced = theme === "light" || theme === "dark";
-  if (forced) document.documentElement.dataset.theme = theme;
-  else delete document.documentElement.dataset.theme;
+  document.documentElement.dataset.theme = effectiveTheme(theme);
   // La barra del sistema en el teléfono: el color del tema elegido, o el de cada modo si sigue al sistema.
   document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
     const mode = /dark/.test(meta.media) ? "dark" : "light";
     meta.content = THEME_COLORS[forced ? theme : mode];
   });
 }
+systemDark.addEventListener("change", () => applyTheme(storedTheme()));
 function storedTheme() {
   try {
     const theme = localStorage.getItem(THEME_KEY);
