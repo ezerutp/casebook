@@ -1,0 +1,63 @@
+/* Consola: sus paletas. Claro y oscuro; data-theme siempre trae el modo efectivo (también con «Sistema»). */
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f6f6f7;
+  --panel: #ffffff;
+  --surface-2: #eeeef0;
+  --border: #e2e2e6;
+  --text: #18181b;
+  --muted: #6e6e76;
+  --accent: #b45309;       /* ámbar para texto y líneas: se lee sobre blanco */
+  --accent-fill: #f59e0b;  /* ámbar de relleno (filtro activo, botón principal) con texto oscuro */
+  --on-accent: #18181b;
+  --accent-soft: #fef3c7;
+  --accent-solid: #b45309; /* fondo sólido con texto blanco (botón flotante) */
+  --ok: #15803d;
+  --ok-soft: #e7f5ec;
+  --run: #b45309;
+  --run-soft: #fef3c7;
+  --fail: #dc2626;
+  --fail-soft: #fdecec;
+  --code-bg: #eeeef0;
+  --note-bg: #fefaeb;
+  --note-border: #f1e3b0;
+  --svc-os: #0e7490;
+  --svc-cw: #c2410c;
+  --svc-db: #6d28d9;
+  --svc-note: #a16207;
+  --svc-slack: #be185d;
+  --env-prod: #b45309;     /* el entorno de producción (fila, píldora, editor); el rojo queda para errores */
+}
+
+/* Oscuro: el de la Consola por defecto. data-theme siempre trae el modo efectivo (con «Sistema», el del sistema
+   operativo): lo ponen el script del <head> y applyTheme en app.js. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0a0a0b;
+  --panel: #141416;
+  --surface-2: #1b1b1f;
+  --border: #232327;
+  --text: #ededed;
+  --muted: #8e8e93;
+  --accent: #ffb224;
+  --accent-fill: #ffb224;
+  --on-accent: #0a0a0b;
+  --accent-soft: #2e2410;
+  --accent-solid: #ffb224;
+  --ok: #4ade80;
+  --ok-soft: #10261a;
+  --run: #ffb224;
+  --run-soft: #2e2410;
+  --fail: #f87171;
+  --fail-soft: #2c1414;
+  --code-bg: #1b1b1f;
+  --note-bg: #1d1a10;
+  --note-border: #3a3220;
+  --svc-os: #22d3ee;
+  --svc-cw: #fb923c;
+  --svc-db: #a78bfa;
+  --svc-note: #fde68a;
+  --svc-slack: #f472b6;
+  --env-prod: #ffb224;
+}

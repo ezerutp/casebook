@@ -7,7 +7,9 @@ const CACHE = "casebook-shell";
 const SHELL = [
   "/",
   "/manifest.webmanifest",
-  "/static/styles.css",
+  "/static/base.css",
+  "/static/templates/consola/palettes.css",
+  "/static/templates/consola/layout.css",
   "/static/pwa.js",
   "/static/core/api.js",
   "/static/core/prefs.js",

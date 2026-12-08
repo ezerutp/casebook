@@ -495,8 +495,9 @@ def test_capturas_de_consola(open_page, viewer, name, viewport, theme, path, rea
     ready(page)
     page.wait_for_function("document.fonts.status === 'loaded'")
     page.mouse.move(0, viewport["height"] - 1)  # sin hover ni tooltips
-    # La ruta del config.toml temporal cambia en cada corrida: se tapa.
-    shot = page.screenshot(animations="disabled", caret="hide", mask=[page.locator(".settings-path")])
+    # Las rutas temporales (config.toml, skills) y la fecha de los archivos del pack cambian en cada corrida: se tapan.
+    volatile = page.locator(".settings-path, .skills-intro, .skill-meta-list dd")
+    shot = page.screenshot(animations="disabled", caret="hide", mask=[volatile])
     reference = SCREENSHOTS / f"{name}.png"
     if os.environ.get("CASEBOOK_UPDATE_SCREENSHOTS") or not reference.exists():
         reference.parent.mkdir(exist_ok=True)

@@ -594,7 +594,7 @@ const settingsView = (() => {
     });
   }
 
-  // En el celular cada fila es una tarjeta y cada celda muestra el nombre de su columna (data-col, ver styles.css).
+  // En el celular cada fila es una tarjeta y cada celda muestra el nombre de su columna (data-col, ver templates/consola/layout.css).
   function labelColumns(table) {
     const names = [...table.querySelectorAll("thead th")].map((th) => th.textContent);
     table.querySelectorAll("tbody tr").forEach((tr) => [...tr.cells].forEach((td, i) => (td.dataset.col = names[i] || "")));
