@@ -66,13 +66,16 @@ def viewer(tmp_path, monkeypatch):
 
     monkeypatch.setattr(os_backend.OpenSearchClient, "request", fake_request)
     cfg = acme(config.CONFIG_PATH)
-    store = Store(tmp_path / "viewer.db")
-    ids = seed(store)
-    live = LiveViewer(store, cfg).start()
+    served = Store(tmp_path / "viewer.db")
+    ids = seed(served)
+    live = LiveViewer(served, cfg).start()
+    # La prueba escribe y lee con su propia conexión a la misma base: compartir la del servidor entre hilos falla.
+    live.store = Store(tmp_path / "viewer.db")
     live.ids = ids
     yield live
     live.stop()
-    store.close()
+    live.store.close()
+    served.close()
 
 
 @pytest.fixture
