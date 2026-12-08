@@ -61,12 +61,13 @@ def test_repeated_or_reserved_ids_are_rejected(tmp_path, extra):
         config.load(path)
 
 
-def test_extension_targets_include_new_env(cfg):
-    targets = {t["system"]: t for t in native_host.handle(cfg, {"type": "targets"})["targets"]}
-    assert set(targets) == {"os", "os-archive", "os-staging"}
-    assert targets["os-staging"]["app_host"] == "vpc-staging.example.es.amazonaws.com"
-    labels = native_host.handle(cfg, {"type": "status"})["labels"]
-    assert labels["os-staging"] == "OpenSearch staging"
+def test_new_opensearch_env_logs_in_apart_from_chrome(cfg):
+    """Un entorno nuevo de Dashboards es un sistema con login en el navegador, pero no lo entrega la extensión."""
+    staging = systems.get(cfg, "os-staging")
+    assert staging.browser and not systems.extension_login(staging)
+    targets = {t["system"] for t in native_host.handle(cfg, {"type": "targets"})["targets"]}
+    assert "os-staging" not in targets
+    assert "os-staging" not in native_host.handle(cfg, {"type": "status"})["labels"]
 
 
 def test_unknown_system_in_cli_lists_the_options(capsys, monkeypatch, cfg):

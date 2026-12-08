@@ -69,3 +69,69 @@ def test_nothing_configured(creds_file, fake_keyring):
     assert credentials.get_db_login(source(creds_file)) is None
     assert credentials.db_login_source(source(creds_file)) is None
     assert credentials.get_db_login() is None  # sin fuente: solo el keyring
+
+
+# --- sesiones con tokens que rotan ----------------------------------------------------------------------------
+
+
+def _jwt(exp):
+    import base64
+    import json
+
+    payload = base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode().rstrip("=")
+    return f"h.{payload}.s"
+
+
+def _os_system():
+    from casebook import systems
+    from demo_pack import acme
+
+    return systems.opensearch(acme(), "prod")
+
+
+def test_rotation_is_merged_into_the_current_keyring_value(fake_keyring):
+    """Si otro proceso renovó mientras este pedido estaba en vuelo, no se vuelve a escribir su REFRESH-TOKEN viejo."""
+    system = _os_system()
+    fake_keyring[system.keyring] = "REFRESH-TOKEN=r2; security_authentication=s1"  # ya renovado por otro
+    sent = "REFRESH-TOKEN=r1; security_authentication=s0"  # con lo que salió este pedido
+    credentials.refresh_from_response(system, sent, {"security_authentication": "s2"})
+    assert credentials.parse_cookie(fake_keyring[system.keyring]) == {"REFRESH-TOKEN": "r2", "security_authentication": "s2"}
+
+
+def test_token_rotations_are_logged_without_values(fake_keyring, tmp_path):
+    import time
+
+    from casebook import config
+
+    system = _os_system()
+    fake_keyring[system.keyring] = "REFRESH-TOKEN=r1; security_authentication=s0"
+    credentials.refresh_from_response(system, "x=1", {"security_authentication": "s1"})  # no es una renovación
+    log = config.DATA_DIR / "session-rotations.log"
+    assert not log.exists()
+    credentials.refresh_from_response(system, "x=1", {"ID-TOKEN": _jwt(time.time() + 3600), "REFRESH-TOKEN": "secreto"})
+    text = log.read_text()
+    assert f"{system.id} " in text and "renovó ID-TOKEN,REFRESH-TOKEN" in text and "secreto" not in text
+
+
+def test_needs_refresh_reads_the_id_token_expiry():
+    import time
+
+    assert credentials.needs_refresh(f"ID-TOKEN={_jwt(time.time() + 30)}")
+    assert not credentials.needs_refresh(f"ID-TOKEN={_jwt(time.time() + 3600)}")
+    assert not credentials.needs_refresh("ID-TOKEN=no-es-un-jwt; session=x")  # sin vencimiento conocido
+
+
+def test_session_lock_is_exclusive_between_holders():
+    import fcntl
+
+    from casebook import config
+
+    system = _os_system()
+    with credentials.session_lock(system):
+        with open(config.DATA_DIR / "locks" / f"{system.keyring}.lock") as other:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with pytest.raises(TimeoutError):
+        with credentials.session_lock(system):
+            with credentials.session_lock(system, timeout_s=0.3):
+                pass

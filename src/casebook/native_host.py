@@ -105,7 +105,7 @@ def handle(cfg, message: dict) -> dict:
     if kind == "targets":
         _update_status()
         out = []
-        for system in systems.browser_systems(cfg):
+        for system in systems.extension_systems(cfg):
             target = login.browser_target(cfg, system)
             app_host, cookie_host = target.url.split("/")[2], target.cookie_url.split("/")[2]
             # Los permisos que tiene que tener la extensión para este sistema (se piden desde el popup).
@@ -118,8 +118,9 @@ def handle(cfg, message: dict) -> dict:
         # Para el popup: resultados y horas, sin cookies ni datos de la cuenta.
         _update_status()
         results = read_status().get("systems") or {}
-        labels = {s.id: s.label for s in systems.browser_systems(cfg)}
-        return {"systems": {s: {k: r.get(k) for k in ("ok", "detail", "at")} for s, r in results.items()},
+        labels = {s.id: s.label for s in systems.extension_systems(cfg)}
+        return {"systems": {s: {k: r.get(k) for k in ("ok", "detail", "at")} for s, r in results.items()
+                            if s in labels},
                 "labels": labels}
     if kind == "permissions":
         # La extensión informa qué dominios de las fuentes le faltan (sin permiso no puede leer esas sesiones).
@@ -133,7 +134,11 @@ def handle(cfg, message: dict) -> dict:
         return {"ok": True, "detail": "anotado"}
     if kind == "cookies":
         system_id, cookie = message.get("system"), message.get("cookie")
-        system = next((s for s in systems.browser_systems(cfg) if s.id == system_id), None)
+        if any(s.id == system_id for s in systems.browser_systems(cfg)) and not any(
+                s.id == system_id for s in systems.extension_systems(cfg)):
+            # Una extensión con la lista vieja: esta sesión no se toma del navegador (se pisarían el refresh token).
+            return {"ok": False, "detail": f"{system_id} ya no se entrega desde Chrome: corre `casebook login {system_id}`"}
+        system = next((s for s in systems.extension_systems(cfg) if s.id == system_id), None)
         if system is None or not isinstance(cookie, str) or "=" not in cookie:
             return {"ok": False, "detail": "mensaje inválido"}
         result = login.browser_target(cfg, system).check(cookie)

@@ -143,7 +143,7 @@ def listing(cfg: Config) -> list[dict[str, Any]]:
     out = []
     for s in systems.all_systems(cfg):
         out.append({"id": s.id, "kind": s.kind, "env": s.env, "label": s.label, "provider": s.provider,
-                    "auth": s.auth, "check": s.check, "origin": origin(cfg, s)})
+                    "auth": "window" if s.browser and not systems.extension_login(s) else s.auth, "check": s.check, "origin": origin(cfg, s)})
     return out
 
 

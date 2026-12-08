@@ -2,9 +2,15 @@
 
 ## Extensión de Chrome
 
-Para las fuentes que inician sesión en el navegador (la consola de OpenSearch Dashboards, o el proveedor de un
-plugin), con la extensión inicias sesión en **tu Chrome de siempre** (con tus contraseñas guardadas) y la sesión
-llega sola al keyring. Si una sesión vence, entra a la página en tu Chrome y listo.
+Para las fuentes que inician sesión en el navegador y cuya sesión se puede compartir con tu Chrome (el proveedor
+de un plugin, por ejemplo), con la extensión inicias sesión en **tu Chrome de siempre** (con tus contraseñas
+guardadas) y la sesión llega sola al keyring. Si una sesión vence, entra a la página en tu Chrome y listo.
+
+**OpenSearch Dashboards no pasa por la extensión.** Con login de Cognito, el dominio rota el refresh token en cada
+renovación: si tu Chrome y casebook usan la misma sesión, el que renueva segundo queda con un token revocado
+(«Refresh Token has been revoked», o un 403) y la sesión se cae cada hora. Por eso `login` de una fuente de
+Dashboards abre siempre la [ventana aparte](#ventana-aparte-sin-extensión), donde inicias una sesión que es solo
+de casebook, y la extensión no la lista ni la entrega.
 
 ```bash
 casebook extension     # registra el native host y ofrece abrir chrome://extensions en tus perfiles
@@ -45,7 +51,7 @@ Cómo funciona:
 
 ## Ventana aparte (sin extensión)
 
-Sin la extensión, cada asistente abre Chrome para que completes el login y MFA, valida la sesión contra la API y la guarda en
+Es el login de las fuentes de Dashboards siempre, y el de las demás sin la extensión. Cada asistente abre Chrome para que completes el login y MFA, valida la sesión contra la API y la guarda en
 el keyring del sistema. Córrelos en tu terminal. El copiado y pegado de cookies ya no está soportado.
 
 ```bash
@@ -60,9 +66,15 @@ CloudWatch, el archivo o las variables de entorno de la base).
 Requiere Google Chrome instalado y una sesión gráfica. Abre una ventana separada: completa tú el login y MFA.
 El programa recoge solo las cookies aplicables a la URL de validación del servicio elegido, las prueba contra su
 API y guarda la sesión en el keyring; no imprime cookies ni exporta un archivo de sesión. La ventana se cierra
-al terminar. No reutiliza el perfil habitual de Chrome ni sus contraseñas guardadas; tendrás que iniciar sesión
-en esta ventana. Después el MCP usa lo guardado en el keyring hasta que venza. No se persiste el perfil de Chrome.
-OpenSearch por la consola necesita que la URL de Dashboards cargue en el navegador.
+al terminar. No reutiliza el perfil habitual de Chrome ni sus contraseñas guardadas. Después el MCP usa lo
+guardado en el keyring y lo mantiene vivo mientras lo uses. OpenSearch por la consola necesita que la URL de
+Dashboards cargue en el navegador.
+
+Para las fuentes de Dashboards la ventana usa un perfil de Chrome solo de casebook
+(`~/.local/share/casebook/chrome/login`), que persiste: recuerda tu usuario y, si la guardas, la contraseña del
+login de Cognito (cifrada en el keyring del sistema, como en tu Chrome), así que en el próximo login solo pones el
+MFA. Las cookies de Dashboards no se quedan en ese perfil: se borran al abrir y al cerrar la ventana, para que
+nunca renueve la sesión que se guardó en casebook. Las demás fuentes usan una ventana sin perfil, que no deja nada.
 
 Tienes cinco minutos para completar el login (`--browser-timeout 600` permite diez). Cerrar la ventana o cancelar
 con Ctrl+C conserva las credenciales anteriores, salvo las actualizaciones de cookies de una sesión ya validada.
@@ -77,7 +89,10 @@ entorno); si no hay, `casebook login db` las pide y las guarda en el keyring. Ca
 Las sesiones vencen (las cookies duran lo que dura tu sesión en el navegador). Te
 enteras al abrir una sesión en Claude, porque la tarjeta "Estado de conexiones" lo marca y Claude te dice qué
 `login` correr. El servidor de OpenSearch rota las cookies en cada respuesta, y el paquete guarda siempre la
-última.
+última. Cuando la sesión está por vencer, el pedido que la renueva lo hace un solo proceso a la vez (consultas en
+paralelo, el visor y `doctor` comparten un lock por fuente) y con la cookie más nueva del keyring, para no gastar
+dos veces el mismo refresh token. Cada renovación queda anotada, sin valores, en
+`~/.local/share/casebook/session-rotations.log`.
 
 ## Verificar
 
