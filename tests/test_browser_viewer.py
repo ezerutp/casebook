@@ -437,21 +437,66 @@ FIXED_FONTS = """
 """
 
 
-@pytest.mark.parametrize("name,viewport,theme,path", [
-    ("consola-oscuro", DESKTOP, "dark", f"/#/sessions/2/{Q_USERS}"),
-    ("consola-claro", DESKTOP, "light", f"/#/sessions/2/{Q_USERS}"),
-    ("consola-mobile", MOBILE, "dark", "/#/sessions"),
+def _ready_session(page):
+    card(page, Q_USERS).wait_for(state="visible")
+
+
+def _ready_mobile_list(page):
+    page.locator("#m-list").get_by_text("SUP-1042").first.wait_for()
+
+
+def _palette(page):
+    _ready_session(page)
+    page.keyboard.press("Control+k")
+    page.locator("#palette").wait_for(state="visible")
+
+
+def _editor(page):
+    _ready_session(page)
+    page.locator("#session-head .new-query").click()
+    page.locator("#manual-editor").wait_for(state="visible")
+    page.wait_for_function("document.querySelector('#manual-editor .me-check').textContent !== ''")
+
+
+def _settings(page):
+    page.locator("#settings-view .settings-sections").get_by_text("Claro", exact=True).first.wait_for()
+
+
+def _knowledge(page):
+    page.wait_for_function("document.querySelector('#knowledge-count').textContent !== ''")
+
+
+def _skills(page):
+    page.wait_for_function("document.querySelector('#skills-view .skills-groups').childElementCount > 0")
+    page.wait_for_function("document.querySelector('#skills-view .skill-detail').textContent.trim() !== ''")
+
+
+def _mobile_case(page):
+    row(page, Q_USERS).wait_for(state="visible")
+
+
+SESSION = f"/#/sessions/2/{Q_USERS}"
+
+
+@pytest.mark.parametrize("name,viewport,theme,path,ready", [
+    ("consola-oscuro", DESKTOP, "dark", SESSION, _ready_session),
+    ("consola-claro", DESKTOP, "light", SESSION, _ready_session),
+    ("consola-mobile", MOBILE, "dark", "/#/sessions", _ready_mobile_list),
+    ("consola-mobile-caso", MOBILE, "dark", "/#/sessions/2", _mobile_case),
+    ("consola-paleta", DESKTOP, "dark", SESSION, _palette),
+    ("consola-editor", DESKTOP, "light", SESSION, _editor),
+    ("consola-ajustes", DESKTOP, "dark", "/#/settings", _settings),
+    ("consola-conocimiento", DESKTOP, "light", "/#/knowledge", _knowledge),
+    ("consola-skills", DESKTOP, "dark", "/#/skills", _skills),
 ])
-def test_capturas_de_consola(open_page, viewer, name, viewport, theme, path):
+def test_capturas_de_consola(open_page, viewer, name, viewport, theme, path, ready):
     page = open_page(path, viewport=viewport, theme=theme)
     page.add_style_tag(content=FIXED_FONTS)
-    if viewport is DESKTOP:
-        card(page, Q_USERS).wait_for(state="visible")
-    else:
-        page.locator("#m-list").get_by_text("SUP-1042").first.wait_for()
+    ready(page)
     page.wait_for_function("document.fonts.status === 'loaded'")
     page.mouse.move(0, viewport["height"] - 1)  # sin hover ni tooltips
-    shot = page.screenshot(animations="disabled", caret="hide")
+    # La ruta del config.toml temporal cambia en cada corrida: se tapa.
+    shot = page.screenshot(animations="disabled", caret="hide", mask=[page.locator(".settings-path")])
     reference = SCREENSHOTS / f"{name}.png"
     if os.environ.get("CASEBOOK_UPDATE_SCREENSHOTS") or not reference.exists():
         reference.parent.mkdir(exist_ok=True)
