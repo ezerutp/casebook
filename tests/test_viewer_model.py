@@ -139,3 +139,38 @@ def test_router_lee_la_direccion_y_la_vuelve_a_armar(hash, route):
     assert out[0] == route
     if hash.startswith("#/") and hash != "#/otra-cosa":
         assert out[1] == hash
+
+
+def selectors(expr: str):
+    script = f"""
+const vm = require("vm");
+const fs = require("fs");
+const ctx = {{}};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync({json.dumps(str(STATIC / "core" / "selectors.js"))}, "utf8") + "\\nthis.selectors = selectors;", ctx);
+process.stdout.write(JSON.stringify((() => {{ const selectors = ctx.selectors; return {expr}; }})()));
+"""
+    return json.loads(subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=True).stdout)
+
+
+def test_origen_filtro_orden_y_estado_de_las_sesiones():
+    now = "Date.parse('2026-03-10T14:00:00Z')"
+    out = selectors(f"""(() => {{
+      const list = [
+        {{id: 1, name: "SUP-1", card: "SUP-1", slack: 0, errors: 0, created_at: "2026-03-01T00:00:00Z", last_event_at: "2026-03-01T00:00:00Z"}},
+        {{id: 2, name: "Slack · Ana", card: "SUP-2", slack: 1, errors: 2, created_at: "2026-03-09T00:00:00Z", last_event_at: "2026-03-10T13:00:00Z"}},
+        {{id: 3, name: "Sin identificar · 3", card: null, slack: 0, errors: 0, created_at: "2026-03-10T00:00:00Z", loop: {{status: "completed"}}}},
+      ];
+      const all = {{origin: "all", errors: false, week: false}};
+      return {{
+        origins: list.map((s) => selectors.sessionOrigin(s, "SUP")),
+        otherPack: selectors.sessionOrigin(list[0], "ACME"),
+        cards: list.filter((s) => selectors.sessionVisible(s, {{...all, origin: "card"}}, "SUP", {now})).map((s) => s.id),
+        errors: list.filter((s) => selectors.sessionVisible(s, {{...all, errors: true}}, "SUP", {now})).map((s) => s.id),
+        week: list.filter((s) => selectors.sessionVisible(s, {{...all, week: true}}, "SUP", {now})).map((s) => s.id),
+        order: selectors.sortSessions([...list]).map((s) => s.id),
+        states: list.map((s, i) => selectors.caseState(s, {{running: i === 0}}).tone),
+      }};
+    }})()""")
+    assert out == {"origins": ["card", "slack", "other"], "otherPack": "other", "cards": [1], "errors": [2],
+                   "week": [2, 3], "order": [2, 3, 1], "states": ["running", "fail", "closed"]}

@@ -7,14 +7,12 @@ const $ = (sel, root = document) => root.querySelector(sel);
 // Servicio por prefijo de tool (core/model.js). Los íconos están en core/icons.js.
 const { SERVICES, svcOf } = model;
 
+// Lo del visor (meta, sesiones, filtro, pestañas, sesión abierta y tarjeta elegida) vive en core/store.js, que
+// avisa cada cambio; state lo expone con el mismo nombre. Lo demás es de cómo dibuja Consola.
+const STORE_KEYS = ["meta", "sessions", "sessionFilter", "tabs", "current", "selected", "analyzingSession"];
 const state = {
-  meta: { version: "", jira_base_url: null, systems: [] },
-  sessions: [],
-  // Origen (todas, cards o Slack) y refinamientos que se combinan con él. Se recuerda en este navegador.
-  sessionFilter: { origin: "all", errors: false, week: false },
   sessionPage: 0,
   pagedFor: null,     // sesión cuya página ya se mostró, para saltar a la página de la sesión abierta
-  current: null,      // id de la sesión mostrada
   // El modelo de la sesión mostrada (consultas, notas, borrador, stats…) vive en core/store.js.
   get session() {
     return store.state.session;
@@ -24,8 +22,10 @@ const state = {
   draftEls: new Map(), // card -> tarjeta del borrador
   filter: { kind: "all", text: "" },
   focusNext: null,    // la consulta manual recién lanzada: se enfoca al llegar su tarjeta
-  selected: null,     // clave de la tarjeta que muestra el inspector, o SUMMARY para el resumen de la sesión
 };
+for (const key of STORE_KEYS) {
+  Object.defineProperty(state, key, { get: () => store.state[key], set: (value) => store.set(key, value) });
+}
 const SUMMARY = "resumen";
 
 // Rellena los <span data-icon> que vienen en el HTML.
@@ -49,31 +49,12 @@ async function loadSessions() {
   renderSessions();
 }
 
-// De dónde viene la sesión: la vigilancia de Slack (tiene eventos de Slack, aunque después le pongan una card),
-// una card del equipo (con el prefijo del pack, o cualquiera si no hay), u otra cosa ("Sin identificar"), que solo
-// aparece en Todas.
-function cardPattern() {
-  const prefix = (state.meta.card_prefix || "").replace(/[^A-Za-z0-9]/g, "");
-  return new RegExp(prefix ? `^${prefix}-\\d+` : "^[A-Z][A-Z0-9]+-\\d+", "i");
-}
-
-function sessionOrigin(s) {
-  if (s.slack) return "slack";
-  const card = cardPattern();
-  if (card.test(s.card || "") || card.test(s.name || "")) return "card";
-  return "other";
-}
-
-function sessionRefined(s, f = state.sessionFilter) {
-  if (f.errors && !(s.errors > 0)) return false;
-  if (f.week && Date.now() - new Date(s.last_event_at || s.created_at) >= 7 * 864e5) return false;
-  return true;
-}
-
-function sessionVisible(s) {
-  const { origin } = state.sessionFilter;
-  return (origin === "all" || sessionOrigin(s) === origin) && sessionRefined(s);
-}
+// De dónde viene la sesión y si pasa el filtro: core/selectors.js, con el prefijo de cards del pack.
+const sessionOrigin = (s) => selectors.sessionOrigin(s, state.meta.card_prefix);
+const sessionRefined = (s, f = state.sessionFilter) => selectors.sessionRefined(s, f);
+const sessionVisible = (s) => selectors.sessionVisible(s, state.sessionFilter, state.meta.card_prefix);
+const sessionRunning = (s) =>
+  s.id === state.analyzingSession || (s.id === state.current && model.totals(state.session).running > 0);
 
 state.sessionFilter = prefs.sessionFilter(); // se recuerda en este navegador
 
@@ -109,10 +90,7 @@ function renderSessions() {
   renderSessionFilters();
   const nav = $("#sessions");
   // Mismo orden que /api/sessions, también al recibir actividad por SSE.
-  state.sessions.sort((a, b) =>
-    (b.last_event_at || b.created_at).localeCompare(a.last_event_at || a.created_at) ||
-    (b.last_event_id || 0) - (a.last_event_id || 0) || b.id - a.id
-  );
+  selectors.sortSessions(state.sessions);
   const visible = state.sessions.filter(sessionVisible);
   const pages = Math.max(1, Math.ceil(visible.length / SESSIONS_PER_PAGE));
   if (state.pagedFor !== state.current) {
@@ -2130,6 +2108,7 @@ async function handleStreamEvent(ev) {
       s.last_event_id = ev.id;
       if (ev.type === "query.failed" || ev.type === "query.rejected") s.errors += 1;
       if (ev.type === "slack") s.slack = 1;
+      store.touch("sessions");
     }
     if (ev.type === "health" && ev.session_id !== state.current) renderHealth({ ts: ev.ts, checks: ev.payload.checks });
   }
@@ -2356,6 +2335,7 @@ state.tabs = prefs.tabs();
 
 function saveTabs() {
   prefs.saveTabs(state.tabs);
+  store.touch("tabs");
 }
 
 function openTab(id) {
@@ -2382,9 +2362,7 @@ function closeTab(id) {
 
 // El punto de la pestaña: ámbar si está en curso o analizándose, rojo si tuvo errores, verde si no.
 function tabTone(s) {
-  if (s.id === state.analyzingSession) return "running";
-  if (s.id === state.current && model.totals(state.session).running > 0) return "running";
-  return s.errors ? "fail" : "ok";
+  return sessionRunning(s) ? "running" : s.errors ? "fail" : "ok";
 }
 
 function tabLabel(s) {
@@ -2572,13 +2550,7 @@ const M_FILTERS = [
   { key: "errors", label: "errores", test: (s) => s.errors > 0 },
 ];
 
-function caseState(s) {
-  if (s.id === state.analyzingSession || (s.id === state.current && model.totals(state.session).running > 0))
-    return { label: "en curso", tone: "running" };
-  if (s.errors) return { label: "con errores", tone: "fail" };
-  if (["completed", "stopped"].includes(s.loop?.status)) return { label: "cerrado", tone: "closed" };
-  return { label: "", tone: "ok" };
-}
+const caseState = (s) => selectors.caseState(s, { running: sessionRunning(s) });
 
 function dayLabel(ts) {
   const d = new Date(ts);
