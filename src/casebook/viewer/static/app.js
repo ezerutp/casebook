@@ -126,7 +126,7 @@ function fillIcons(root = document) {
 // --- sesiones --------------------------------------------------------------------------------------------
 
 async function loadSessions() {
-  state.sessions = await api.fetch("/api/sessions").then((r) => r.json());
+  state.sessions = await actions.sessions();
   // Las pestañas de sesiones que ya no existen (se borraron) se van. Solo con la lista real: en la demo de la guía
   // la lista es otra y las pestañas de verdad tienen que volver intactas.
   if (typeof onboarding === "undefined" || !onboarding.demo) {
@@ -771,7 +771,7 @@ async function openSession(id) {
         <button class="icon-btn new-query" aria-label="Nueva consulta" data-tip="Correr una consulta tuya en esta sesión (el agente la ve)"><span class="btn-icon" data-icon="plus"></span></button>
         <a class="icon-btn open-card" target="_blank" rel="noopener" hidden aria-label="Abrir card" data-tip="Abrir la card"><span class="btn-icon" data-icon="external"></span></a>
         <button class="icon-btn copy-md" aria-label="Copiar Markdown" data-tip="Copiar la investigación en Markdown"><span class="btn-icon" data-icon="copy"></span><span class="sr-only">Copiar Markdown</span></button>
-        <a class="icon-btn" href="/api/sessions/${id}/export.md?download=true" aria-label="Descargar .md" data-tip="Descargar la investigación (.md)"><span class="btn-icon" data-icon="download"></span></a>
+        <a class="icon-btn" href="${actions.exportHref(id)}" aria-label="Descargar .md" data-tip="Descargar la investigación (.md)"><span class="btn-icon" data-icon="download"></span></a>
         <span class="session-id" tabindex="0"></span>
       </div>
     </div>
@@ -781,14 +781,14 @@ async function openSession(id) {
   $(".show-summary", head).addEventListener("click", () => selectCard(state.selected === SUMMARY ? null : SUMMARY));
   $(".head-stats", head).addEventListener("click", () => selectCard(SUMMARY));
   $(".copy-md", head).addEventListener("click", async (e) => {
-    const md = await api.fetch(`/api/sessions/${id}/export.md`).then((r) => r.text());
+    const md = await actions.exportMarkdown(id);
     await navigator.clipboard.writeText(md);
     flash(e.currentTarget, "Copiado");
   });
   renderFilters();
   renderHead();
 
-  const events = await api.fetch(`/api/sessions/${id}/events`).then((r) => r.json());
+  const events = await actions.sessionEvents(id);
   if (state.current !== id) return;
   store.load(events);
   store.flush(); // la sesión se dibuja ya: lo que sigue (enfocar la tarjeta de la dirección) la necesita
@@ -821,7 +821,7 @@ const threadCheck = (() => {
 
   async function load(id) {
     clearTimeout(timer);
-    const body = await api.fetch(`/api/slack/thread/${id}`).then((r) => (r.ok ? r.json() : null), () => null);
+    const body = await actions.slackThread(id);
     if (state.current !== id) return;
     panel.hidden = !body?.has_thread;
     syncSummary();
@@ -831,7 +831,7 @@ const threadCheck = (() => {
 
   async function start(id, force = false) {
     render(panel, { status: "searching", at: Date.now() / 1000 });
-    const r = await action(`/api/slack/thread/${id}/check${force ? "?force=true" : ""}`);
+    const r = await actions.checkThread(id, force);
     if (!r.ok && r.status !== 409) {
       const body = await r.json().catch(() => ({}));
       render(panel, { status: "error", at: Date.now() / 1000, error: { code: "other", title: "No se pudo revisar el hilo",
@@ -999,9 +999,7 @@ function renderLoop() {
     box.dataset.busy = "1";
     toggle.disabled = true;
     try {
-      const response = await api.fetch(`/api/sessions/${session.id}/loop`, {method: "PUT",
-        headers: {"Content-Type": "application/json", "x-casebook-viewer": "1"},
-        body: JSON.stringify({enabled: !s.enabled, revision: s.revision})});
+      const response = await actions.loop(session.id, !s.enabled, s.revision);
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || "No se pudo cambiar el loop");
       if ((session.loop?.revision ?? -1) <= result.revision) session.loop = result;
@@ -1333,7 +1331,7 @@ function renderEvent(ev, live) {
         btn.hidden = false;
         btn.addEventListener("click", async () => {
           btn.disabled = true;
-          const r = await action(`/api/queries/${ev.query_id}/cancel`);
+          const r = await actions.cancel(ev.query_id);
           if (!r.ok) btn.disabled = false;
         });
       }
@@ -1585,7 +1583,7 @@ function compareWithParent(qid) {
 
 async function repeatQuery(qid, windowMode, btn) {
   btn.disabled = true;
-  const r = await action(`/api/queries/${qid}/repeat`, { window: windowMode });
+  const r = await actions.repeat(qid, windowMode);
   btn.disabled = false;
   if (!r.ok) return notice("No se pudo repetir", await errorText(r), "fail");
   state.focusNext = (await r.json()).query_id;
@@ -1597,7 +1595,7 @@ async function repeatQuery(qid, windowMode, btn) {
 
 async function togglePin(qid, btn) {
   btn.disabled = true;
-  const r = await action(`/api/queries/${qid}/pin`, { pinned: !state.session.pinned.has(qid) });
+  const r = await actions.pin(qid, !state.session.pinned.has(qid));
   btn.disabled = false;
   if (!r.ok) notice("No se pudo fijar", await errorText(r), "fail");
 }
@@ -1640,7 +1638,7 @@ function showApproval(card, ev) {
     btn.disabled = false;
     btn.onclick = async () => {
       buttons.forEach((b) => (b.disabled = true));
-      const r = await action(`/api/queries/${ev.query_id}/approval`, { approve: btn.classList.contains("approve") });
+      const r = await actions.approve(ev.query_id, btn.classList.contains("approve"));
       if (!r.ok) buttons.forEach((b) => (b.disabled = false));
     };
   });
@@ -2196,7 +2194,7 @@ function recheckHealth() {
   rechecking = (async () => {
     let failed = null;
     try {
-      const r = await action("/api/health");
+      const r = await actions.recheckHealth();
       if (r.ok) renderHealth(await r.json());
       else failed = `el servidor respondió HTTP ${r.status}`;
     } catch (err) {
@@ -2346,7 +2344,7 @@ async function runSearch(q) {
   else renderSessions();
   results.hidden = !searching;
   if (!searching) return;
-  const hits = await api.fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.json());
+  const hits = await actions.search(q);
   if ($("#search").value.trim() !== q) return; // llegó tarde: ya se escribió otra cosa
   if (!hits.length) {
     results.innerHTML = `<p class="empty">Sin resultados.</p>`;
@@ -2389,8 +2387,7 @@ const remoteView = (() => {
 
   async function refresh() {
     if (busy) return;
-    const q = state.current != null ? `?session_id=${state.current}` : "";
-    const fresh = await api.fetch(`/api/remote${q}`).then((r) => (r.ok ? r.json() : null), () => null);
+    const fresh = await actions.remote(state.current);
     if (busy) return;
     // Un error de encendido se queda a la vista hasta el próximo intento, aunque el servidor no lo guarde.
     st = fresh && !fresh.active && !fresh.error && st?.error ? { ...fresh, error: st.error } : fresh;
@@ -2420,7 +2417,7 @@ const remoteView = (() => {
     btn.disabled = true;
     busy = true;
     $("#remote-status").textContent = "Encendiendo Tailscale Serve…";
-    const r = await action("/api/remote/start", { session_id: state.current }).catch(() => null);
+    const r = await actions.remoteStart(state.current).catch(() => null);
     busy = false;
     btn.disabled = false;
     if (!r) {
@@ -2439,7 +2436,7 @@ const remoteView = (() => {
   }
 
   async function stop() {
-    const r = await action("/api/remote/stop");
+    const r = await actions.remoteStop();
     st = r.ok ? await r.json() : st;
     render();
     popovers.hide();
@@ -2567,7 +2564,7 @@ const palette = (() => {
     { label: "Nueva consulta en esta sesión", icon: "plus", when: () => state.current != null, run: () => window.manualEditor?.openNew() },
     { label: "Resumen de la sesión", icon: "health", when: () => state.current != null, run: () => { router.go({ session: state.current }); selectCard(SUMMARY); } },
     { label: "Copiar la sesión en Markdown", icon: "copy", when: () => state.current != null, run: async () => {
-      const md = await api.fetch(`/api/sessions/${state.current}/export.md`).then((r) => r.text());
+      const md = await actions.exportMarkdown(state.current);
       await navigator.clipboard.writeText(md);
       notice("Copiado", "La investigación quedó en el portapapeles en Markdown.");
     } },
@@ -2791,7 +2788,7 @@ $("#m-search").addEventListener("input", (e) => {
   clearTimeout(mobileSearchTimer);
   mobileSearchTimer = setTimeout(async () => {
     const q = mobileCases.text;
-    mobileCases.hits = q.length >= 2 ? await api.fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.json(), () => []) : [];
+    mobileCases.hits = q.length >= 2 ? await actions.search(q).catch(() => []) : [];
     if (q === mobileCases.text) renderMobileCases();
   }, 250);
 });
@@ -2860,11 +2857,10 @@ $("#m-search").addEventListener("input", (e) => {
   await pwa.waitForServer(); // desde afuera, si casebook está apagado: lo dice y espera a que vuelva
   // Se fija el cursor antes de cargar, así no se pierde nada entre la carga y la conexión SSE.
   // meta y health pueden faltar si el servidor es de una versión anterior (el estático se lee del disco).
-  const optional = (url, fallback) => api.fetch(url).then((r) => (r.ok ? r.json() : fallback), () => fallback);
   const [{ latest_event_id }, meta, lastHealth] = await Promise.all([
-    api.fetch("/api/state").then((r) => r.json()),
-    optional("/api/meta", state.meta),
-    optional("/api/health", null),
+    actions.state(),
+    actions.meta(state.meta),
+    actions.health(),
   ]);
   state.meta = meta;
   // Textos del pack: el filtro de cards y el ejemplo de la ayuda.
