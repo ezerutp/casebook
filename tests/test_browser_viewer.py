@@ -387,10 +387,13 @@ def test_guia_con_su_demo_y_sin_pedidos_reales(open_page, viewer):
     page.wait_for_function(f"document.querySelector('.tour #tour-title').textContent !== {json.dumps(first)}")
     page.wait_for_function("document.querySelector('#case-tabs').innerText.includes('CASO-20431')", timeout=15000)
     assert real == [], "la demo no debe pedir sesiones reales"
+    assert page.evaluate("api.transport") == "custom"  # la demo es un transporte de api.js…
+    assert page.evaluate("window.fetch.toString().includes('[native code]')")  # …y no reemplaza window.fetch
     page.locator(".tour .tour-x").click()
     page.locator(".tour").wait_for(state="hidden")
     page.wait_for_function("document.querySelector('#case-tabs').innerText.includes('SUP-1042')", timeout=15000)
     assert json.loads(page.evaluate("localStorage.getItem('casebook-onboarding-v1')")) == {"dismissed": True}
+    assert page.evaluate("api.transport") == "http"
     assert page.errors == []
 
 

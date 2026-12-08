@@ -28,7 +28,7 @@ const manualEditor = (() => {
   const el = (sel) => $(sel, dlg);
 
   async function loadOptions() {
-    opts = await fetch("/api/manual/options").then((r) => r.json());
+    opts = await api.fetch("/api/manual/options").then((r) => r.json());
     return opts;
   }
 
@@ -62,7 +62,7 @@ const manualEditor = (() => {
   }
 
   async function openFrom(qid) {
-    const r = await fetch(`/api/queries/${encodeURIComponent(qid)}/args`);
+    const r = await api.fetch(`/api/queries/${encodeURIComponent(qid)}/args`);
     if (!r.ok) return notice("No se pudo abrir la consulta", await errorText(r), "fail");
     const data = await r.json();
     await loadOptions();
@@ -484,7 +484,7 @@ const manualGuide = (() => {
     if (!form) return;
     const s = ++seq;
     const q = new URLSearchParams({ source: KIND[form.svc], env: form.env || "", entity: entity || "" });
-    const r = await fetch(`/api/manual/guide?${q}`);
+    const r = await api.fetch(`/api/manual/guide?${q}`);
     if (s !== seq) return;
     data = r.ok ? await r.json() : null;
     paint();

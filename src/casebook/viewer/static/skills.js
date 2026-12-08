@@ -18,7 +18,7 @@ const skillsView = (() => {
   let detailCache = new Map();
 
   async function load() {
-    const r = await fetch("/api/skills");
+    const r = await api.fetch("/api/skills");
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     data = await r.json();
     detailCache = new Map();
@@ -150,7 +150,7 @@ const skillsView = (() => {
     }
     let d = detailCache.get(s.name);
     if (!d) {
-      const r = await fetch(`/api/skills/${encodeURIComponent(s.name)}`);
+      const r = await api.fetch(`/api/skills/${encodeURIComponent(s.name)}`);
       d = r.ok ? await r.json() : { skill_md: "", diff: null, truncated: false };
       detailCache.set(s.name, d);
     }

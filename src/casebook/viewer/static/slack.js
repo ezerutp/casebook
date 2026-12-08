@@ -8,7 +8,7 @@ const slackPanel = (() => {
 
   async function refresh() {
     try {
-      const r = await fetch("/api/slack");
+      const r = await api.fetch("/api/slack");
       if (!r.ok) return; // servidor de una versión anterior: el panel queda oculto
       st = await r.json();
     } catch {

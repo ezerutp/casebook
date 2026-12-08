@@ -1,6 +1,7 @@
 // Guía de primeros pasos: un recorrido con foco sobre el visor real, en modo demo. Mientras dura, las sesiones y
 // Slack se reemplazan por un caso de ejemplo que se reproduce en vivo (nada se consulta ni se guarda) y al terminar
-// todo vuelve como estaba. Usa lo que define app.js (state, applyEvent, openSession, …) y GSAP de static/vendor.
+// todo vuelve como estaba. Usa lo que define app.js (state, applyEvent, openSession, …), el transporte de core/api.js
+// y GSAP de static/vendor.
 
 const onboarding = (() => {
   const KEY = "casebook-onboarding-v1";
@@ -242,12 +243,12 @@ const onboarding = (() => {
 
   // --- servidor de mentira --------------------------------------------------------------------------------
 
-  const realFetch = window.fetch.bind(window);
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const blocked = (what) => json({ detail: `Estás en la demo de la guía: ${what}. Termina la guía para hacerlo de verdad.` }, 409);
 
-  window.fetch = (input, init = {}) => {
-    if (!demo.active) return realFetch(input, init);
+  // El transporte de api.js mientras dura la demo (enterDemo lo enciende, exitDemo lo apaga). Lo que no es del caso
+  // de ejemplo (meta, skills, conocimiento…) va al servidor de verdad, solo lectura.
+  const demoTransport = (input, init = {}) => {
     const url = new URL(typeof input === "string" ? input : input.url, location.href);
     const method = (init.method || "GET").toUpperCase();
     const path = url.pathname;
@@ -266,7 +267,7 @@ const onboarding = (() => {
     }
     if (path.startsWith("/api/queries/")) return Promise.resolve(json({}));
     if (path === "/api/settings" && method !== "GET") return Promise.resolve(blocked("los ajustes no se guardan"));
-    return realFetch(input, init);
+    return api.http(input, init);
   };
 
   // Descargar el .md de una sesión de ejemplo llevaría a un 404 del servidor real.
@@ -278,6 +279,7 @@ const onboarding = (() => {
 
   async function enterDemo() {
     demo.restore = { hash: location.hash, filter: state.sessionFilter, search: $("#search").value };
+    api.useTransport(demoTransport);
     Object.assign(demo, { active: true, sessions: [], events: new Map(), nextId: 1, runs: new Map(), chain: Promise.resolve(), approval: null });
     demo.slack = { enabled: true, listening: true, analyzing: false, queued: 0, today: 0, max_per_day: 20,
       backup_poll_minutes: 15, recent: [], manual: null, last_error: null, listener_error: null, last_poll: Date.now() / 1000 };
@@ -307,6 +309,7 @@ const onboarding = (() => {
     if (!demo.active) return;
     if (cardModal.open) cardModal.close();
     demo.active = false;
+    api.useTransport(null);
     const { hash, filter, search } = demo.restore;
     state.sessionFilter = filter;
     state.current = null;

@@ -9,6 +9,7 @@ const SHELL = [
   "/manifest.webmanifest",
   "/static/styles.css",
   "/static/pwa.js",
+  "/static/core/api.js",
   "/static/tooltip.js",
   "/static/rich-copy.js",
   "/static/app.js",

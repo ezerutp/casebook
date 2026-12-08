@@ -63,11 +63,11 @@ const settingsView = (() => {
   const same = (a, b) => (a ?? null) === (b ?? null);
 
   async function load() {
-    const r = await fetch("/api/settings");
+    const r = await api.fetch("/api/settings");
     data = await r.json();
     // Credenciales lista los sistemas de /api/meta; si se entró directo a Ajustes puede no haber llegado todavía.
     if (!state.meta.systems?.length) {
-      const m = await fetch("/api/meta").then((res) => (res.ok ? res.json() : null), () => null);
+      const m = await api.fetch("/api/meta").then((res) => (res.ok ? res.json() : null), () => null);
       if (m) state.meta = m;
     }
     draft = {};
@@ -173,7 +173,7 @@ const settingsView = (() => {
   async function fillGuide(panel) {
     let g;
     try {
-      const r = await fetch("/api/remote/guide");
+      const r = await api.fetch("/api/remote/guide");
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       g = await r.json();
     } catch (e) {
@@ -361,7 +361,7 @@ const settingsView = (() => {
     const btn = e.currentTarget;
     btn.disabled = true;
     try {
-      const r = await fetch("/api/settings", {
+      const r = await api.fetch("/api/settings", {
         method: "PUT",
         headers: { "x-casebook-viewer": "1", "content-type": "application/json" },
         body: JSON.stringify({ values: draft }),
@@ -465,7 +465,7 @@ const settingsView = (() => {
       <details class="sources-add"><summary>Agregar una fuente</summary><form class="sources-form"></form></details>`;
     let payload;
     try {
-      payload = await fetch("/api/sources").then((r) => r.json());
+      payload = await api.fetch("/api/sources").then((r) => r.json());
     } catch {
       el.textContent = "No pude leer las fuentes.";
       return;
@@ -509,7 +509,7 @@ const settingsView = (() => {
         del.className = "ghost";
         del.textContent = s.origin === "config" ? "Quitar" : "Volver al pack";
         del.addEventListener("click", async () => {
-          const r = await fetch(`/api/sources/${encodeURIComponent(s.id)}`, { method: "DELETE", headers: { "x-casebook-viewer": "1" } });
+          const r = await api.fetch(`/api/sources/${encodeURIComponent(s.id)}`, { method: "DELETE", headers: { "x-casebook-viewer": "1" } });
           if (r.ok) {
             say(`${s.id}: ${(await r.json()).result}.`);
             sourcesSection(el);
@@ -694,7 +694,7 @@ const settingsView = (() => {
     const help = $(".field-help", row);
     const ctl = $(".push-control", row);
     ctl.replaceChildren();
-    const info = await fetch("/api/push").then((r) => (r.ok ? r.json() : null), () => null);
+    const info = await api.fetch("/api/push").then((r) => (r.ok ? r.json() : null), () => null);
     const devices = info ? (info.devices === 1 ? "1 dispositivo recibe avisos" : `${info.devices} dispositivos reciben avisos`) : "";
     const base = "Te avisa cuando una consulta espera tu aprobación y cuando termina una investigación, mientras el remoto está encendido. El aviso lleva solo el nombre de la sesión.";
     if (!pushSupported() || !(await navigator.serviceWorker.getRegistration())) {
@@ -702,7 +702,7 @@ const settingsView = (() => {
       return;
     }
     const sub = await currentSubscription();
-    const known = sub && info ? (await fetch(`/api/push?endpoint=${encodeURIComponent(sub.endpoint)}`).then((r) => r.json())).subscribed : false;
+    const known = sub && info ? (await api.fetch(`/api/push?endpoint=${encodeURIComponent(sub.endpoint)}`).then((r) => r.json())).subscribed : false;
     const denied = Notification.permission === "denied";
     help.textContent = `${base} ${note || (denied ? "El navegador tiene los avisos bloqueados para este sitio: permítelos en sus ajustes." : devices ? devices + "." : "")}`;
     const button = (label, cls, fn) => {

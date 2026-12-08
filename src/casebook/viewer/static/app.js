@@ -133,7 +133,7 @@ function fillIcons(root = document) {
 // --- sesiones --------------------------------------------------------------------------------------------
 
 async function loadSessions() {
-  state.sessions = await fetch("/api/sessions").then((r) => r.json());
+  state.sessions = await api.fetch("/api/sessions").then((r) => r.json());
   // Las pestañas de sesiones que ya no existen (se borraron) se van. Solo con la lista real: en la demo de la guía
   // la lista es otra y las pestañas de verdad tienen que volver intactas.
   if (typeof onboarding === "undefined" || !onboarding.demo) {
@@ -729,11 +729,7 @@ draftHistory.addEventListener("click", (e) => e.target === draftHistory && draft
 
 // Las acciones que cambian algo llevan un header propio (el servidor rechaza las que no lo traen).
 function action(url, body) {
-  return fetch(url, {
-    method: "POST",
-    headers: { "x-casebook-viewer": "1", "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  return api.action(url, body);
 }
 
 function resetSessionState() {
@@ -805,14 +801,14 @@ async function openSession(id) {
   $(".show-summary", head).addEventListener("click", () => selectCard(state.selected === SUMMARY ? null : SUMMARY));
   $(".head-stats", head).addEventListener("click", () => selectCard(SUMMARY));
   $(".copy-md", head).addEventListener("click", async (e) => {
-    const md = await fetch(`/api/sessions/${id}/export.md`).then((r) => r.text());
+    const md = await api.fetch(`/api/sessions/${id}/export.md`).then((r) => r.text());
     await navigator.clipboard.writeText(md);
     flash(e.currentTarget, "Copiado");
   });
   renderFilters();
   renderHead();
 
-  const events = await fetch(`/api/sessions/${id}/events`).then((r) => r.json());
+  const events = await api.fetch(`/api/sessions/${id}/events`).then((r) => r.json());
   if (state.current !== id) return;
   events.forEach((ev) => applyEvent(ev, false));
   state.runs.forEach((_, root) => renderRuns(root));
@@ -844,7 +840,7 @@ const threadCheck = (() => {
 
   async function load(id) {
     clearTimeout(timer);
-    const body = await fetch(`/api/slack/thread/${id}`).then((r) => (r.ok ? r.json() : null), () => null);
+    const body = await api.fetch(`/api/slack/thread/${id}`).then((r) => (r.ok ? r.json() : null), () => null);
     if (state.current !== id) return;
     panel.hidden = !body?.has_thread;
     syncSummary();
@@ -1023,7 +1019,7 @@ function renderLoop() {
     box.dataset.busy = "1";
     toggle.disabled = true;
     try {
-      const response = await fetch(`/api/sessions/${session.id}/loop`, {method: "PUT",
+      const response = await api.fetch(`/api/sessions/${session.id}/loop`, {method: "PUT",
         headers: {"Content-Type": "application/json", "x-casebook-viewer": "1"},
         body: JSON.stringify({enabled: !s.enabled, revision: s.revision})});
       const result = await response.json();
@@ -2367,7 +2363,7 @@ async function poll() {
   conn.dataset.tip = "En vivo por consultas periódicas (el SSE no conecta)";
   for (;;) {
     try {
-      const events = await fetch(`/api/events?after=${streamCursor}`).then((r) => (r.ok ? r.json() : Promise.reject(r)));
+      const events = await api.fetch(`/api/events?after=${streamCursor}`).then((r) => (r.ok ? r.json() : Promise.reject(r)));
       conn.classList.add("live");
       for (const ev of events) await handleStreamEvent(ev);
     } catch {
@@ -2502,7 +2498,7 @@ async function runSearch(q) {
   else renderSessions();
   results.hidden = !searching;
   if (!searching) return;
-  const hits = await fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.json());
+  const hits = await api.fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.json());
   if ($("#search").value.trim() !== q) return; // llegó tarde: ya se escribió otra cosa
   if (!hits.length) {
     results.innerHTML = `<p class="empty">Sin resultados.</p>`;
@@ -2546,7 +2542,7 @@ const remoteView = (() => {
   async function refresh() {
     if (busy) return;
     const q = state.current != null ? `?session_id=${state.current}` : "";
-    const fresh = await fetch(`/api/remote${q}`).then((r) => (r.ok ? r.json() : null), () => null);
+    const fresh = await api.fetch(`/api/remote${q}`).then((r) => (r.ok ? r.json() : null), () => null);
     if (busy) return;
     // Un error de encendido se queda a la vista hasta el próximo intento, aunque el servidor no lo guarde.
     st = fresh && !fresh.active && !fresh.error && st?.error ? { ...fresh, error: st.error } : fresh;
@@ -2723,7 +2719,7 @@ const palette = (() => {
     { label: "Nueva consulta en esta sesión", icon: "plus", when: () => state.current != null, run: () => window.manualEditor?.openNew() },
     { label: "Resumen de la sesión", icon: "health", when: () => state.current != null, run: () => { location.hash = `#/sessions/${state.current}`; selectCard(SUMMARY); } },
     { label: "Copiar la sesión en Markdown", icon: "copy", when: () => state.current != null, run: async () => {
-      const md = await fetch(`/api/sessions/${state.current}/export.md`).then((r) => r.text());
+      const md = await api.fetch(`/api/sessions/${state.current}/export.md`).then((r) => r.text());
       await navigator.clipboard.writeText(md);
       notice("Copiado", "La investigación quedó en el portapapeles en Markdown.");
     } },
@@ -2947,7 +2943,7 @@ $("#m-search").addEventListener("input", (e) => {
   clearTimeout(mobileSearchTimer);
   mobileSearchTimer = setTimeout(async () => {
     const q = mobileCases.text;
-    mobileCases.hits = q.length >= 2 ? await fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.json(), () => []) : [];
+    mobileCases.hits = q.length >= 2 ? await api.fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.json(), () => []) : [];
     if (q === mobileCases.text) renderMobileCases();
   }, 250);
 });
@@ -3016,9 +3012,9 @@ $("#m-search").addEventListener("input", (e) => {
   await pwa.waitForServer(); // desde afuera, si casebook está apagado: lo dice y espera a que vuelva
   // Se fija el cursor antes de cargar, así no se pierde nada entre la carga y la conexión SSE.
   // meta y health pueden faltar si el servidor es de una versión anterior (el estático se lee del disco).
-  const optional = (url, fallback) => fetch(url).then((r) => (r.ok ? r.json() : fallback), () => fallback);
+  const optional = (url, fallback) => api.fetch(url).then((r) => (r.ok ? r.json() : fallback), () => fallback);
   const [{ latest_event_id }, meta, lastHealth] = await Promise.all([
-    fetch("/api/state").then((r) => r.json()),
+    api.fetch("/api/state").then((r) => r.json()),
     optional("/api/meta", state.meta),
     optional("/api/health", null),
   ]);

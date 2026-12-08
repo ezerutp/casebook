@@ -44,7 +44,7 @@ const knowledgeView = (() => {
   let selectedId = null;
 
   async function request(url, options) {
-    const r = await fetch(url, options);
+    const r = await api.fetch(url, options);
     const body = await r.json();
     if (!r.ok) throw new Error(typeof body.detail === "string" ? body.detail : `Error ${r.status}`);
     return body;
