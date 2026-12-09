@@ -4,7 +4,7 @@
 // la demo de la guía).
 //
 // Cambios: {kind: "session", id} al abrir otra sesión; {kind: "event", ev, live, summary} por cada evento aplicado;
-// {kind: "view", key} cuando cambia algo del visor que no es de la sesión (store.set / store.touch).
+// {kind: "loaded", id} cuando terminó de cargar la sesión abierta; {kind: "view", key} cuando cambia algo del visor que no es de la sesión (store.set / store.touch).
 
 const store = (() => {
   const state = {
@@ -71,6 +71,10 @@ const store = (() => {
       state.current = id;
       state.session = model.create(id);
       emit({ kind: "session", id });
+    },
+    // Ya se aplicaron todos los eventos guardados de la sesión abierta.
+    loaded(id) {
+      emit({ kind: "loaded", id });
     },
     // Los eventos guardados de la sesión recién abierta (no son en vivo).
     load(events) {

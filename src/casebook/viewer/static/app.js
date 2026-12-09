@@ -31,16 +31,7 @@ const SUMMARY = "resumen";
 // --- sesiones --------------------------------------------------------------------------------------------
 
 async function loadSessions() {
-  state.sessions = await actions.sessions();
-  // Las pestañas de sesiones que ya no existen (se borraron) se van. Solo con la lista real: en la demo de la guía
-  // la lista es otra y las pestañas de verdad tienen que volver intactas.
-  if (typeof onboarding === "undefined" || !onboarding.demo) {
-    const known = new Set(state.sessions.map((s) => s.id));
-    if (state.tabs.some((id) => !known.has(id))) {
-      state.tabs = state.tabs.filter((id) => known.has(id));
-      saveTabs();
-    }
-  }
+  await session.loadSessions();
   renderSessions();
 }
 
@@ -396,7 +387,6 @@ function resetSessionState() {
   state.cards.forEach((card) => clearInterval(card.timer));
   state.cards.clear();
   state.draftEls.clear();
-  store.open(state.current);
   draftHistory.close();
   state.filter = { kind: "all", text: "" };
   state.focusNext = null;
@@ -404,9 +394,15 @@ function resetSessionState() {
   runCard.reset();
 }
 
+// Abrir una sesión: los datos los trae el núcleo (core/session.js); Consola dibuja con los cambios del store
+// (sessionShown al abrirse, los eventos, sessionLoaded al terminar). Resuelve cuando ya está dibujada.
 async function openSession(id) {
   if (cardModal.open) cardModal.close();
-  state.current = id;
+  await session.open(id);
+}
+
+// {kind: "session"}: la sesión recién abierta, todavía sin eventos. Se limpia y se arma la cabecera.
+function sessionShown(id) {
   syncTitle();
   resetSessionState();
   threadCheck.reset();
@@ -459,11 +455,11 @@ async function openSession(id) {
   });
   renderFilters();
   renderHead();
+}
 
-  const events = await actions.sessionEvents(id);
-  if (state.current !== id) return;
-  store.load(events);
-  store.flush(); // la sesión se dibuja ya: lo que sigue (enfocar la tarjeta de la dirección) la necesita
+// {kind: "loaded"}: ya se dibujaron sus eventos guardados.
+function sessionLoaded(id) {
+  if (id == null || !currentSession()) return;
   state.session.runs.forEach((_, root) => renderRuns(root));
   // Un análisis que sigue en curso va primero también al abrir la sesión, no solo con los eventos en vivo.
   const running = runCard.pinned();
@@ -871,6 +867,8 @@ function renderBatch(batch) {
   let live = false;
   let summary = false;
   for (const change of batch) {
+    if (change.kind === "session") sessionShown(change.id);
+    if (change.kind === "loaded" && change.id === state.current) sessionLoaded(change.id);
     if (change.kind !== "event" || change.ev.session_id !== state.current) continue;
     renderEvent(change.ev, change.live);
     if (change.live) {
@@ -1513,32 +1511,14 @@ function streamStatus(status) {
 async function handleStreamEvent(ev) {
   // En la demo de la guía no se pinta nada real; al salir se recarga todo.
   if (typeof onboarding !== "undefined" && onboarding.demo) return;
-  if (ev.type === "session.started" || ev.type === "session.resumed") {
-    await loadSessions();
-    if ($("#follow").checked || state.current == null) {
-      // En Ajustes no se cambia de pantalla: la sesión nueva queda lista para cuando vuelva.
-      if (currentView() === "sessions") router.go({ session: ev.session_id });
-      else await openSession(ev.session_id);
-      return;
-    }
-  } else {
-    const s = state.sessions.find((x) => x.id === ev.session_id);
-    if (s) {
-      if (ev.type === "loop.updated" && (!s.loop || s.loop.revision <= ev.payload.loop.revision)) s.loop = ev.payload.loop;
-      if (ev.type === "session.updated") {
-        s.name = ev.payload.name;
-        s.card = ev.payload.card;
-      }
-      if (ev.type !== "slack.progress") s.events += 1;
-      s.last_event_at = ev.ts;
-      s.last_event_id = ev.id;
-      if (ev.type === "query.failed" || ev.type === "query.rejected") s.errors += 1;
-      if (ev.type === "slack") s.slack = 1;
-      store.touch("sessions");
-    }
-    if (ev.type === "health" && ev.session_id !== state.current) renderHealth({ ts: ev.ts, checks: ev.payload.checks });
+  const started = await session.receive(ev); // la lista de sesiones y el modelo (core/session.js)
+  if (started && ($("#follow").checked || state.current == null)) {
+    // En Ajustes no se cambia de pantalla: la sesión nueva queda lista para cuando vuelva.
+    if (currentView() === "sessions") router.go({ session: ev.session_id });
+    else await openSession(ev.session_id);
+    return;
   }
-  applyEvent(ev, true);
+  if (ev.type === "health" && ev.session_id !== state.current) renderHealth({ ts: ev.ts, checks: ev.payload.checks });
   renderSessions();
 }
 
