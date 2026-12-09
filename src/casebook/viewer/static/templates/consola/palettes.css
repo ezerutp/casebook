@@ -1,6 +1,7 @@
-/* Consola: sus paletas. Claro y oscuro; data-theme siempre trae el modo efectivo (también con «Sistema»). */
+/* Consola: sus paletas. Claro y oscuro; data-theme siempre trae el modo efectivo (también con «Sistema»). Van bajo
+   data-template: mientras se cambia de plantilla, la paleta de la otra no pinta el marcado de esta. */
 
-:root[data-theme="light"] {
+:root[data-template="consola"][data-theme="light"] {
   color-scheme: light;
   --bg: #f6f6f7;
   --panel: #ffffff;
@@ -32,7 +33,7 @@
 
 /* Oscuro: el de la Consola por defecto. data-theme siempre trae el modo efectivo (con «Sistema», el del sistema
    operativo): lo ponen el script del <head> y applyTheme en app.js. */
-:root[data-theme="dark"] {
+:root[data-template="consola"][data-theme="dark"] {
   color-scheme: dark;
   --bg: #0a0a0b;
   --panel: #141416;

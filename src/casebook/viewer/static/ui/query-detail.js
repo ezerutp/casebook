@@ -11,12 +11,12 @@ const QUERY_CARD = `<li class="card query">
     <button class="ghost run-from" hidden></button>
     <span class="grow"></span>
     <div class="card-actions">
-      <button class="cancel" hidden>Cancelar</button>
-      <button class="repeat" hidden disabled data-window="same"><span class="btn-icon" data-icon="refresh" aria-hidden="true"></span><span>Re-ejecutar</span></button>
+      <button class="cancel" hidden data-cap="cancel">Cancelar</button>
+      <button class="repeat" hidden disabled data-window="same" data-cap="manual-repeat"><span class="btn-icon" data-icon="refresh" aria-hidden="true"></span><span>Re-ejecutar</span></button>
       <button class="repeat repeat-shift" hidden disabled data-window="shift" data-tip="La misma duración de ventana, terminando ahora"><span class="btn-icon" data-icon="clock" aria-hidden="true"></span><span>Hasta ahora</span></button>
-      <button class="edit-run" hidden data-tip="Editar y ejecutar"><span class="btn-icon" data-icon="edit" aria-hidden="true"></span><span>Editar</span></button>
-      <button class="copy-query" hidden data-tip="Copiar la consulta"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Copiar</span></button>
-      <button class="pin" aria-pressed="false" data-tip="Fijar arriba: evidencia clave del caso (el agente lo ve)"><span class="btn-icon" data-icon="pin" aria-hidden="true"></span><span>Fijar</span></button>
+      <button class="edit-run" hidden data-cap="manual-edit" data-tip="Editar y ejecutar"><span class="btn-icon" data-icon="edit" aria-hidden="true"></span><span>Editar</span></button>
+      <button class="copy-query" hidden data-cap="copy-query" data-tip="Copiar la consulta"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Copiar</span></button>
+      <button class="pin" aria-pressed="false" data-cap="pin" data-tip="Fijar arriba: evidencia clave del caso (el agente lo ve)"><span class="btn-icon" data-icon="pin" aria-hidden="true"></span><span>Fijar</span></button>
     </div>
   </div>
   <h2 class="purpose"></h2>
@@ -25,14 +25,14 @@ const QUERY_CARD = `<li class="card query">
   <div class="approval" hidden>
     <p class="approval-reason"></p>
     <div class="approval-actions">
-      <button class="approve">Aprobar y correr</button>
-      <button class="deny">Rechazar</button>
+      <button class="approve" data-cap="approve">Aprobar y correr</button>
+      <button class="deny" data-cap="deny">Rechazar</button>
       <span class="countdown"></span>
     </div>
   </div>
   <div class="error" hidden></div>
-  <div class="run-diff" hidden></div>
-  <div class="insp-tabs" role="tablist">
+  <div class="run-diff" hidden data-cap="manual-compare"></div>
+  <div class="insp-tabs" role="tablist" data-cap="query-detail">
     <button role="tab" data-tab="result" aria-selected="true">Resultado</button>
     <button role="tab" data-tab="query" aria-selected="false">Consulta</button>
     <button role="tab" data-tab="params" aria-selected="false">Parámetros</button>

@@ -22,6 +22,11 @@ DEFAULT = "consola"
 TEMPLATE_ID = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
 MODES = {"dark", "light"}
 COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+# Los tokens de color que toda paleta define, en claro y en oscuro: los componentes de ui/ y base.css solo usan estos.
+TOKENS = ("--bg", "--panel", "--surface-2", "--border", "--text", "--muted", "--accent", "--accent-fill",
+          "--on-accent", "--accent-soft", "--accent-solid", "--ok", "--ok-soft", "--run", "--run-soft", "--fail",
+          "--fail-soft", "--code-bg", "--note-bg", "--note-border", "--svc-os", "--svc-cw", "--svc-db", "--svc-note",
+          "--svc-slack", "--env-prod")
 BOOT_MARK = "__CASEBOOK_BOOT__"
 SHELL_MARK = '  "__TEMPLATE_FILES__",\n'
 VERSION_MARK = "__VERSION__"

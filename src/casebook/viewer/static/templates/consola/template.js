@@ -16,13 +16,13 @@ const CONSOLA_MARKUP = `<header class="topbar">
   <a href="#/sessions" class="nav-item" data-view="sessions" aria-current="page" data-tip="Sesiones" data-tip-place="right">
     <span class="nav-icon" data-icon="sessions" aria-hidden="true"></span><span class="nav-label">Sesiones</span><span class="nav-count" id="session-count" hidden></span>
   </a>
-  <a href="#/knowledge" class="nav-item" data-view="knowledge" data-tip="Conocimiento" data-tip-place="right">
+  <a href="#/knowledge" class="nav-item" data-view="knowledge" data-cap="knowledge" data-tip="Conocimiento" data-tip-place="right">
     <span class="nav-icon" data-icon="db" aria-hidden="true"></span><span class="nav-label">Conocimiento</span>
   </a>
-  <a href="#/skills" class="nav-item" data-view="skills" data-tip="Skills" data-tip-place="right">
+  <a href="#/skills" class="nav-item" data-view="skills" data-cap="skills" data-tip="Skills" data-tip-place="right">
     <span class="nav-icon" data-icon="skills" aria-hidden="true"></span><span class="nav-label">Skills</span><span class="nav-badge" id="skills-badge" hidden></span>
   </a>
-  <a href="#/settings" class="nav-item" data-view="settings" data-tip="Ajustes" data-tip-place="right">
+  <a href="#/settings" class="nav-item" data-view="settings" data-cap="settings" data-tip="Ajustes" data-tip-place="right">
     <span class="nav-icon" data-icon="settings" aria-hidden="true"></span><span class="nav-label">Ajustes</span>
   </a>
 </nav>
@@ -31,7 +31,7 @@ const CONSOLA_MARKUP = `<header class="topbar">
   <section id="onboarding-welcome" class="guide-welcome" aria-labelledby="guide-welcome-title" hidden>
     <div><h2 id="guide-welcome-title">Tu primera investigación, paso a paso</h2>
     <p>Recorre el visor con un caso de ejemplo: cómo llegan las consultas, lo que cuestan y dónde queda la respuesta. Tus sesiones vuelven al terminar.</p></div>
-    <button id="onboarding-start" class="primary">Empezar guía</button>
+    <button id="onboarding-start" class="primary" data-cap="guide">Empezar guía</button>
     <button id="onboarding-dismiss" class="ghost">Ahora no</button>
   </section>
   <div id="sessions-view" class="console">
@@ -61,12 +61,12 @@ const CONSOLA_MARKUP = `<header class="topbar">
         <p class="filtered-empty" id="filtered-empty" hidden>Ninguna consulta coincide con el filtro.</p>
         <ol class="timeline" id="timeline" aria-label="Consultas y notas"></ol>
       </div>
-      <footer class="conclusion" id="conclusion" hidden>
+      <footer class="conclusion" id="conclusion" hidden data-cap="conclusion">
         <div class="conc-head">
           <button class="conc-label link-plain" data-tip="Ver la nota completa"><span>Conclusión</span> · <span class="conc-kind"></span></button>
           <span class="grow"></span>
-          <button class="ghost conc-copy" data-target="jira" data-tip="Copiar con formato para pegar en un comentario de Jira"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>jira</span></button>
-          <button class="ghost conc-copy" data-target="slack" data-tip="Copiar con formato para pegar en Slack"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>slack</span></button>
+          <button class="ghost conc-copy" data-target="jira" data-cap="copy-jira" data-tip="Copiar con formato para pegar en un comentario de Jira"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>jira</span></button>
+          <button class="ghost conc-copy" data-target="slack" data-cap="copy-slack" data-tip="Copiar con formato para pegar en Slack"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>slack</span></button>
         </div>
         <p class="conc-text"></p>
       </footer>
@@ -113,14 +113,14 @@ const CONSOLA_MARKUP = `<header class="topbar">
 </main>
 
 <footer class="statusbar" aria-label="Estado">
-  <button class="sb-conns" id="sb-conns" aria-expanded="false" aria-controls="conn-pop" data-tip="Estado de las conexiones"></button>
+  <button class="sb-conns" id="sb-conns" data-cap="connections" aria-expanded="false" aria-controls="conn-pop" data-tip="Estado de las conexiones"></button>
   <button class="sb-msum" id="sb-msum" aria-controls="conn-pop"><span class="sb-dot" aria-hidden="true"></span><span class="sb-msum-text">conexiones</span></button>
-  <span class="sb-when"><span id="conn-when"></span><button class="icon-btn" id="recheck" data-tip="Revisar las conexiones ahora" aria-label="Revisar las conexiones ahora"></button></span>
+  <span class="sb-when"><span id="conn-when"></span><button class="icon-btn" id="recheck" data-cap="recheck" data-tip="Revisar las conexiones ahora" aria-label="Revisar las conexiones ahora"></button></span>
   <span class="grow"></span>
-  <button class="sb-item sb-remote" id="sb-remote" aria-expanded="false" aria-controls="remote-pop" hidden><span class="sb-dot" aria-hidden="true"></span><span class="sb-remote-text">remoto</span><span class="sb-remote-state"></span></button>
-  <button class="sb-item sb-slack" id="sb-slack" aria-expanded="false" aria-controls="slack-pop" hidden><span class="sb-dot" aria-hidden="true"></span><span class="sb-slack-text">slack</span></button>
-  <label class="sb-item sb-follow" data-tip="Cuando empieza o se retoma una sesión (tuya o de un análisis de Slack), el visor salta a ella.&#10;Desmárcalo para quedarte en la que estás leyendo." data-tip-place="top"><input type="checkbox" id="follow" checked><span>seguir activa</span></label>
-  <span class="sb-item sb-version"><span class="dot" id="conn" data-tip="Conexión en vivo con el servidor"></span><span id="version"></span></span>
+  <button class="sb-item sb-remote" id="sb-remote" data-cap="remote" aria-expanded="false" aria-controls="remote-pop" hidden><span class="sb-dot" aria-hidden="true"></span><span class="sb-remote-text">remoto</span><span class="sb-remote-state"></span></button>
+  <button class="sb-item sb-slack" id="sb-slack" data-cap="slack" aria-expanded="false" aria-controls="slack-pop" hidden><span class="sb-dot" aria-hidden="true"></span><span class="sb-slack-text">slack</span></button>
+  <label class="sb-item sb-follow" data-tip="Cuando empieza o se retoma una sesión (tuya o de un análisis de Slack), el visor salta a ella.&#10;Desmárcalo para quedarte en la que estás leyendo." data-tip-place="top"><input type="checkbox" id="follow" checked data-cap="follow"><span>seguir activa</span></label>
+  <span class="sb-item sb-version"><span class="dot" id="conn" data-cap="live" data-tip="Conexión en vivo con el servidor"></span><span id="version" data-cap="version"></span></span>
 </footer>
 
 <div class="popover conn-pop" id="conn-pop" hidden>
@@ -170,12 +170,12 @@ const CONSOLA_MARKUP = `<header class="topbar">
 <dialog id="palette" class="palette" aria-label="Ir a caso, consulta o comando">
   <div class="pal-input">
     <span class="btn-icon" data-icon="os" aria-hidden="true"></span>
-    <input type="search" id="search" class="search" placeholder="Busca un caso, texto en las sesiones o un comando" aria-label="Buscar casos, consultas y comandos" autocomplete="off" spellcheck="false">
+    <input type="search" id="search" data-cap="global-search" class="search" placeholder="Busca un caso, texto en las sesiones o un comando" aria-label="Buscar casos, consultas y comandos" autocomplete="off" spellcheck="false">
     <kbd>esc</kbd>
   </div>
   <div class="pal-body">
     <ul class="pal-commands" id="pal-commands" aria-label="Comandos"></ul>
-    <div class="session-filters">
+    <div class="session-filters" data-cap="session-filter">
       <div class="seg" role="group" aria-label="Origen de la sesión">
         <button class="seg-btn" data-origin="all" aria-pressed="true"><span>Todas</span><span class="count"></span></button>
         <button class="seg-btn" data-origin="card" aria-pressed="false"><span class="label">Cards</span><span class="count"></span></button>
@@ -186,7 +186,7 @@ const CONSOLA_MARKUP = `<header class="topbar">
         <button class="chip-toggle" data-refine="week" aria-pressed="false"><span class="btn-icon" data-icon="clock" aria-hidden="true"></span>Esta semana</button>
       </div>
     </div>
-    <nav id="sessions" aria-label="Sesiones"></nav>
+    <nav id="sessions" aria-label="Sesiones" data-cap="session-list"></nav>
     <div class="pager" id="session-pager" hidden>
       <button class="ghost" id="pager-prev" aria-label="Página anterior">‹</button>
       <span id="pager-info" aria-live="polite"></span>
@@ -256,7 +256,7 @@ const CONSOLA_MARKUP = `<header class="topbar">
       <span class="svc-icon" aria-hidden="true"></span>
       <span class="purpose">Borrador para <span class="draft-card"></span></span>
       <span class="meta">no publicado</span>
-      <button class="draft-history" hidden aria-haspopup="dialog">Editado</button>
+      <button class="draft-history" hidden data-cap="draft-history" aria-haspopup="dialog">Editado</button>
       <button class="copy-draft" data-target="jira" data-tip="Copiar con formato para pegar en un comentario de Jira"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Jira</span></button>
       <button class="copy-draft" data-target="slack" data-tip="Copiar con formato para pegar en Slack"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Slack</span></button>
       <time></time>
@@ -688,10 +688,10 @@ function sessionShown(id) {
     <div class="head-sub">
       <p class="sub"></p>
       <span class="grow"></span>
-      <div class="loop-control"></div>
+      <div class="loop-control" data-cap="loop"></div>
       <div class="session-actions">
         <button class="icon-btn show-summary" aria-label="Resumen de la sesión" data-tip="Resumen: gastos, conclusiones, borrador y fuentes"><span class="btn-icon" data-icon="health"></span></button>
-        <button class="icon-btn new-query" aria-label="Nueva consulta" data-tip="Correr una consulta tuya en esta sesión (el agente la ve)"><span class="btn-icon" data-icon="plus"></span></button>
+        <button class="icon-btn new-query" data-cap="manual-new" aria-label="Nueva consulta" data-tip="Correr una consulta tuya en esta sesión (el agente la ve)"><span class="btn-icon" data-icon="plus"></span></button>
         <a class="icon-btn open-card" target="_blank" rel="noopener" hidden aria-label="Abrir card" data-tip="Abrir la card"><span class="btn-icon" data-icon="external"></span></a>
         <button class="icon-btn copy-md" aria-label="Copiar Markdown" data-tip="Copiar la investigación en Markdown"><span class="btn-icon" data-icon="copy"></span><span class="sr-only">Copiar Markdown</span></button>
         <a class="icon-btn" href="${actions.exportHref(id)}" aria-label="Descargar .md" data-tip="Descargar la investigación (.md)"><span class="btn-icon" data-icon="download"></span></a>
@@ -963,6 +963,7 @@ function renderFilters() {
       const b = document.createElement("button");
       b.className = `chip-filter svc-${kind}`;
       b.dataset.kind = kind;
+      if (kind === "manual") b.dataset.cap = "mine";
       b.dataset.tip = name;
       b.setAttribute("aria-pressed", String(state.filter.kind === kind));
       b.innerHTML = `<span class="chip-label"></span> <span class="count"></span>`;

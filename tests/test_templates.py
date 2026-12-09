@@ -138,3 +138,19 @@ def test_los_otros_visores_se_enteran_por_el_header_de_events(static, client):
     assert client.app.state.template_rev == 1
     client.put("/api/settings", json={"values": {"viewer.template": "indigo"}}, headers=H)
     assert client.app.state.template_rev == 1  # sin cambio, sin aviso
+
+
+def palette_blocks(css: str, mode: str) -> str:
+    """El cuerpo de las reglas cuyo selector nombra [data-theme="<mode>"]."""
+    return "\n".join(m.group(2) for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", css) if f'[data-theme="{mode}"]' in m.group(1))
+
+
+@pytest.mark.parametrize("template", [t["id"] for t in templates.discover()[0]])
+def test_cada_paleta_define_todos_los_tokens(template):
+    tpl = next(t for t in templates.discover()[0] if t["id"] == template)
+    css = "\n".join((STATIC / url.removeprefix("/static/")).read_text() for url in tpl["css"])
+    for mode in ("dark", "light"):
+        body = palette_blocks(css, mode)
+        missing = [t for t in templates.TOKENS if not re.search(rf"{re.escape(t)}\s*:", body)]
+        assert missing == [], f"{template} ({mode}): faltan {missing}"
+        assert f'[data-template="{template}"][data-theme="{mode}"]' in css  # la paleta va bajo su plantilla

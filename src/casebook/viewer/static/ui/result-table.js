@@ -39,7 +39,7 @@ function tableBlock({ name, columns, rows }, queryEl) {
   const block = document.createElement("section");
   block.className = "table-block";
   block.innerHTML = `<div class="result-bar"><h3 class="table-name"></h3><span class="table-count"></span>
-      <input type="search" class="filter" placeholder="Filtrar filas"><button class="copy-csv">Copiar CSV</button></div>
+      <input type="search" class="filter" placeholder="Filtrar filas"><button class="copy-csv" data-cap="copy-csv">Copiar CSV</button></div>
     <div class="table-wrap"><table><thead></thead><tbody></tbody></table></div>`;
   $(".table-name", block).textContent = name;
   $(".table-count", block).textContent = name ? `${rows.length} filas` : "";

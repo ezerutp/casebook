@@ -432,6 +432,26 @@ def test_mobile_lista_de_casos_y_caso(open_page, viewer):
     assert page.errors == []
 
 
+# --- capacidades obligatorias ------------------------------------------------------------------------------------
+
+
+def test_cada_plantilla_tiene_todas_las_capacidades(open_page, viewer):
+    """core/capabilities.js: cada plantilla del repo deja hacer todo lo que hace el visor (data-cap en sus controles)."""
+    import httpx
+
+    ids = [t["id"] for t in httpx.get(f"{viewer.url}/api/templates").json()["templates"]]
+    assert "consola" in ids
+    for template in ids:
+        page = open_page(f"/?template={template}#/sessions/{viewer.ids['current']}/{Q_USERS}")
+        page.wait_for_function(f"casebook.templates.mounted === {json.dumps(template)}")
+        page.wait_for_function("casebook.store.state.session.queries.size >= 3")
+        missing = page.evaluate("""casebook.capabilities
+            .filter((c) => !document.querySelector(`[data-cap~="${c.id}"]`))
+            .map((c) => `${c.id} (${c.what})`)""")
+        assert missing == [], f"{template}: faltan capacidades: {missing}"
+        assert page.errors == []
+
+
 # --- capturas de referencia de Consola -------------------------------------------------------------------------
 
 # Fuentes fijas: las del sistema cambian entre máquinas y moverían todas las capturas.
