@@ -100,7 +100,7 @@ def boot(chosen: str | None, valid: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "template": resolve(chosen, valid),
         "chosen": chosen,
-        "templates": [{k: t[k] for k in ("id", "mobile", "css", "themeColor")} for t in valid],
+        "templates": [{k: t[k] for k in ("id", "mobile", "css", "js", "themeColor")} for t in valid],
     }
 
 

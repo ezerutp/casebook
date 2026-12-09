@@ -96,7 +96,7 @@ def test_index_lleva_el_json_de_arranque(static, client):
     boot = boot_of(client.get("/").text)
     assert boot["template"] == "consola"
     assert [t["id"] for t in boot["templates"]] == ["consola", "indigo"]
-    assert set(boot["templates"][1]) == {"id", "mobile", "css", "themeColor"}
+    assert set(boot["templates"][1]) == {"id", "mobile", "css", "js", "themeColor"}
 
 
 def test_guardar_una_plantilla_que_no_existe_da_422(static, client):

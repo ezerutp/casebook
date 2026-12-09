@@ -17,6 +17,8 @@ const store = (() => {
     tabs: [],                // pestañas de casos abiertos (ids)
     selected: null,          // la tarjeta elegida de la sesión abierta
     analyzingSession: null,  // la sesión que está analizando la vigilancia de Slack
+    health: null,            // el último estado de conexiones (/api/health o un evento health)
+    template: null,          // (solo aviso: store.touch("template") al montar otra plantilla)
   };
   const subscribers = new Set();
   let pending = [];

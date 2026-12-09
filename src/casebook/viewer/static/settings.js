@@ -52,7 +52,34 @@ const SECTIONS = [
   { id: "guia", title: "Primeros pasos", desc: "Un recorrido por el visor con un caso de ejemplo." },
 ];
 
-const settingsView = (() => {
+// El marcado de la vista: la plantilla le da un slot (casebook: vistas compartidas) y createSettingsView(slot) lo arma.
+const SETTINGS_MARKUP = `<div id="settings-view" class="settings-view" hidden>
+  <nav class="settings-nav" aria-label="Secciones de ajustes">
+    <h2>Ajustes</h2>
+    <div class="settings-links"></div>
+    <p class="settings-path"></p>
+  </nav>
+  <div class="settings-col">
+    <p class="settings-error" hidden></p>
+    <div class="settings-sections"></div>
+    <div class="savebar" hidden>
+      <span class="dot"></span>
+      <strong class="save-count"></strong>
+      <span class="save-note">Se escriben en config.toml y el servidor los toma en la próxima consulta.</span>
+      <span class="spacer"></span>
+      <button class="ghost save-diff" aria-expanded="false">Ver cambios</button>
+      <button class="save-discard">Descartar</button>
+      <button class="primary save-apply">Guardar</button>
+      <ul class="save-list" hidden></ul>
+      <p class="save-error" hidden></p>
+    </div>
+  </div>
+</div>
+`;
+
+let settingsView = null;
+function createSettingsView(slot) {
+  slot.insertAdjacentHTML("beforeend", SETTINGS_MARKUP); // la vista arma su marcado en el slot de la plantilla
   let data = null; // la respuesta de /api/settings
   let draft = {}; // clave -> valor editado (solo lo que difiere del archivo)
   let rendered = false;
@@ -78,7 +105,7 @@ const settingsView = (() => {
   // otra parte (otra pestaña o a mano; el toggle de Slack avisa con onExternalChange). Los links del índice no
   // recargan.
   let inView = false;
-  window.addEventListener("hashchange", () => {
+  lifetime.listen(window, "hashchange", () => {
     if (!location.hash.startsWith("#/settings")) inView = false;
   });
 
@@ -768,4 +795,4 @@ const settingsView = (() => {
     onHealth: () => rendered && paintCredentials(),
     onExternalChange,
   };
-})();
+}

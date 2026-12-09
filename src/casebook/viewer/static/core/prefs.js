@@ -48,7 +48,9 @@ const prefs = (() => {
     // La barra del sistema en el teléfono: el color del tema elegido, o el de cada modo si sigue al sistema.
     document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
       const mode = /dark/.test(meta.media) ? "dark" : "light";
-      meta.content = THEME_COLORS[forced ? theme : mode];
+      // El color de la plantilla montada (core/templates.js); antes de que exista, el de Consola.
+      const colors = typeof casebook !== "undefined" && casebook.templates ? casebook.templates.themeColor() : THEME_COLORS;
+      meta.content = colors[forced ? theme : mode];
     });
   }
   function setTheme(theme) {

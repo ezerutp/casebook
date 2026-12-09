@@ -102,7 +102,7 @@ def open_page(chromium, viewer):
         if before:
             before(page)
         page.goto(viewer.url + path)
-        page.wait_for_function("document.querySelector('#version').textContent !== ''")
+        page.wait_for_function("(document.querySelector('#version')?.textContent || '') !== ''")
         return page
 
     yield go

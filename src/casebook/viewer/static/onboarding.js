@@ -3,7 +3,8 @@
 // todo vuelve como estaba. Usa lo que define app.js (state, applyEvent, openSession, …), el transporte de core/api.js
 // y GSAP de static/vendor.
 
-const onboarding = (() => {
+let onboarding = null;
+function createOnboarding() {
   const KEY = "casebook-onboarding-v1";
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const D = (s) => (reduced ? 0 : s);
@@ -272,7 +273,7 @@ const onboarding = (() => {
   };
 
   // Descargar el .md de una sesión de ejemplo llevaría a un 404 del servidor real.
-  document.addEventListener("click", (e) => {
+  lifetime.listen(document, "click", (e) => {
     if (demo.active && e.target.closest?.('a[href^="/api/"]')) e.preventDefault();
   }, true);
 
@@ -606,6 +607,7 @@ const onboarding = (() => {
         <div class="tour-foot"><button class="ghost tour-back">Anterior</button><button class="primary tour-next"></button></div>
       </section>`;
     document.body.append(root);
+    lifetime.onEnd(() => root.remove());
     const veil = $(".tour-veil", root);
     const ring = $(".tour-ring", root);
     const pop = $(".tour-pop", root);
@@ -774,7 +776,7 @@ const onboarding = (() => {
     backBtn.addEventListener("click", () => go(index - 1));
     $(".tour-x", root).addEventListener("click", () => close(false));
     $(".tour-quit", root).addEventListener("click", () => close(false));
-    document.addEventListener("keydown", (e) => {
+    lifetime.listen(document, "keydown", (e) => {
       if (root.hidden || document.querySelector("dialog[open]")) return;
       if (e.key === "Escape") close(false);
       const typing = e.target.closest?.("input, textarea, select, [contenteditable]");
@@ -810,4 +812,4 @@ const onboarding = (() => {
       return demo.active;
     },
   };
-})();
+}

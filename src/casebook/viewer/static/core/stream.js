@@ -13,6 +13,7 @@ const stream = (() => {
   let onEvent = async () => {};
   let onStatus = () => {};
   const named = new Map(); // nombre -> [fn]
+  let lastTemplate = null;
 
   async function deliver(ev) {
     if (ev.id > cursor) cursor = ev.id;
@@ -44,7 +45,15 @@ const stream = (() => {
     onStatus("polling");
     for (;;) {
       try {
-        const events = await api.fetch(`/api/events?after=${cursor}`).then((r) => (r.ok ? r.json() : Promise.reject(r)));
+        const r = await api.fetch(`/api/events?after=${cursor}`);
+        if (!r.ok) throw r;
+        // Sin SSE, el aviso de plantilla llega en este header: se avisa solo cuando cambia.
+        const template = r.headers.get("x-casebook-template");
+        if (template && template !== lastTemplate) {
+          lastTemplate = template;
+          (named.get("template") || []).forEach((fn) => fn({ template }));
+        }
+        const events = await r.json();
         onStatus("polling");
         for (const ev of events) await deliver(ev);
       } catch {

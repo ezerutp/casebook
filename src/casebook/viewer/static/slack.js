@@ -1,7 +1,8 @@
 // Panel de Slack (popover de la barra de estado): toggle de la vigilancia (slack.watch en config.toml), estado del vigilante y
 // el análisis manual del último mensaje. El análisis de cada pedido queda como una sesión normal.
 
-const slackPanel = (() => {
+let slackPanel = null;
+function createSlackPanel() {
   const panel = $("#slack-panel");
   const toggle = $("#slack-toggle");
   let st = null;
@@ -118,7 +119,7 @@ const slackPanel = (() => {
     const s = Math.max(0, Math.round(Date.now() / 1000 - runningSince));
     clock.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   }
-  setInterval(tickRunning, 1000);
+  lifetime.every(tickRunning, 1000);
 
   // Se reconstruye solo si cambió el error, así un «Ver detalle» abierto no se cierra con cada refresco.
   function showAlert(box, err, retry) {
@@ -326,12 +327,12 @@ const slackPanel = (() => {
   refresh();
   // Cada 10 s, y cada 2 s mientras hay algo en curso para ver el avance.
   let tick = 0;
-  setInterval(() => {
+  lifetime.every(() => {
     const busy = st && (st.analyzing || ["searching", "queued"].includes(st.manual?.status));
     if (busy || ++tick % 5 === 0) refresh();
   }, 2_000);
   return { refresh };
-})();
+}
 
 // «Elegir un mensaje…»: la ventana para escoger qué mensaje del canal analizar. Se elige el día (hoy por defecto),
 // el vigilante lee sus mensajes (tarda: lo hace Claude por el conector) y cada fila se analiza, se abre o se reanaliza.
@@ -562,7 +563,6 @@ const slackPick = (() => {
     load();
   }
 
-  $("#slack-pick").addEventListener("click", open);
   $(".modal-close", modal).addEventListener("click", () => modal.close());
   modal.addEventListener("close", () => clearTimeout(timer));
   modal.addEventListener("click", (e) => e.target === modal && modal.close()); // clic en el fondo

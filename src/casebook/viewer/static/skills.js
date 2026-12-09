@@ -10,7 +10,24 @@ const SKILL_STATES = {
 };
 const SERVER_ITEM = "__server__";
 
-const skillsView = (() => {
+// El marcado de la vista: la plantilla le da un slot (casebook: vistas compartidas) y createSkillsView(slot) lo arma.
+const SKILLS_MARKUP = `<div id="skills-view" class="skills-view" hidden>
+  <div class="skills-list">
+    <div class="skills-head">
+      <h2>Skills</h2>
+      <button class="skills-reload"><span class="btn-icon" data-icon="refresh" aria-hidden="true"></span><span>Revisar</span></button>
+    </div>
+    <p class="skills-intro"></p>
+    <input type="search" class="search skills-filter" placeholder="Filtrar skills" aria-label="Filtrar skills">
+    <div class="skills-groups"></div>
+  </div>
+  <article class="skill-detail panel" aria-live="polite"></article>
+</div>
+`;
+
+let skillsView = null;
+function createSkillsView(slot) {
+  slot.insertAdjacentHTML("beforeend", SKILLS_MARKUP); // la vista arma su marcado en el slot de la plantilla
   const root = $("#skills-view");
   let data = null;
   let selected = null;
@@ -391,4 +408,4 @@ const skillsView = (() => {
   }
 
   return { init, show };
-})();
+}

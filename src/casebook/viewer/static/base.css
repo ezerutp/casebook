@@ -9,6 +9,8 @@
 }
 
 * { box-sizing: border-box; }
+/* La plantilla se monta en #app; sus piezas cuentan como hijas de body (la grilla de la plantilla es la de body). */
+#app { display: contents; }
 
 body {
   margin: 0;

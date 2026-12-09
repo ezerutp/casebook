@@ -38,6 +38,11 @@ const router = (() => {
       else history.replaceState(state, "", next);
       return true;
     },
-    onChange: (fn) => window.addEventListener("hashchange", () => fn(parse(location.hash))),
+    // Devuelve la función que deja de escuchar.
+    onChange(fn) {
+      const listener = () => fn(parse(location.hash));
+      window.addEventListener("hashchange", listener);
+      return () => window.removeEventListener("hashchange", listener);
+    },
   };
 })();

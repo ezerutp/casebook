@@ -1,7 +1,281 @@
-// Visor sin build («Consola»): casos como pestañas arriba, la lista de consultas de la sesión elegida a la izquierda
-// y la consulta elegida en el inspector de la derecha, actualizado por SSE. ⌘K abre la paleta (casos, búsqueda y
-// comandos); la barra de estado de abajo junta conexiones, Slack y «seguir activa».
+// Plantilla C · Consola: casos como pestañas arriba, la lista de consultas de la sesión elegida a la izquierda y la
+// consulta elegida en el inspector de la derecha, actualizado en vivo. ⌘K abre la paleta (casos, búsqueda y
+// comandos); la barra de estado de abajo junta conexiones, Slack y «seguir activa». Se registra en el motor
+// (core/templates.js): mount arma su marcado en #app y conecta todo; lo que escucha en document o window va por
+// lifetime, así unmount no deja nada vivo.
 
+const CONSOLA_MARKUP = `<header class="topbar">
+  <a class="logo" href="#/sessions" aria-label="casebook · sesiones"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 20H2z" fill="currentColor"/></svg></a>
+  <nav class="case-tabs" id="case-tabs" aria-label="Casos abiertos"></nav>
+  <button class="tab-add" id="tab-add" aria-label="Abrir otro caso" data-tip="Abrir otro caso (⌘K)"><span class="btn-icon" data-icon="plus" aria-hidden="true"></span></button>
+  <span class="grow"></span>
+  <button class="cmdk" id="cmdk-open" aria-haspopup="dialog" aria-controls="palette"><span class="btn-icon" data-icon="os" aria-hidden="true"></span><span class="cmdk-text">Ir a caso, consulta o comando…</span><kbd class="cmdk-key">⌘K</kbd></button>
+</header>
+
+<nav class="rail" aria-label="Secciones">
+  <a href="#/sessions" class="nav-item" data-view="sessions" aria-current="page" data-tip="Sesiones" data-tip-place="right">
+    <span class="nav-icon" data-icon="sessions" aria-hidden="true"></span><span class="nav-label">Sesiones</span><span class="nav-count" id="session-count" hidden></span>
+  </a>
+  <a href="#/knowledge" class="nav-item" data-view="knowledge" data-tip="Conocimiento" data-tip-place="right">
+    <span class="nav-icon" data-icon="db" aria-hidden="true"></span><span class="nav-label">Conocimiento</span>
+  </a>
+  <a href="#/skills" class="nav-item" data-view="skills" data-tip="Skills" data-tip-place="right">
+    <span class="nav-icon" data-icon="skills" aria-hidden="true"></span><span class="nav-label">Skills</span><span class="nav-badge" id="skills-badge" hidden></span>
+  </a>
+  <a href="#/settings" class="nav-item" data-view="settings" data-tip="Ajustes" data-tip-place="right">
+    <span class="nav-icon" data-icon="settings" aria-hidden="true"></span><span class="nav-label">Ajustes</span>
+  </a>
+</nav>
+
+<main>
+  <section id="onboarding-welcome" class="guide-welcome" aria-labelledby="guide-welcome-title" hidden>
+    <div><h2 id="guide-welcome-title">Tu primera investigación, paso a paso</h2>
+    <p>Recorre el visor con un caso de ejemplo: cómo llegan las consultas, lo que cuestan y dónde queda la respuesta. Tus sesiones vuelven al terminar.</p></div>
+    <button id="onboarding-start" class="primary">Empezar guía</button>
+    <button id="onboarding-dismiss" class="ghost">Ahora no</button>
+  </section>
+  <div id="sessions-view" class="console">
+    <section class="m-cases" id="m-cases" aria-labelledby="m-cases-title">
+      <header class="m-cases-head">
+        <svg class="m-logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 20H2z" fill="currentColor"/></svg>
+        <h1 id="m-cases-title">Casos</h1>
+        <span class="grow"></span>
+        <button class="m-fab" id="m-palette" aria-label="Comandos y búsqueda en todas las sesiones"><span class="btn-icon" data-icon="plus" aria-hidden="true"></span></button>
+      </header>
+      <label class="m-search"><span class="btn-icon" data-icon="os" aria-hidden="true"></span>
+        <input type="search" id="m-search" placeholder="Buscar caso, consulta o nota" aria-label="Buscar caso, consulta o nota" enterkeyhint="search" autocomplete="off" spellcheck="false"></label>
+      <div class="m-chips" id="m-chips" role="group" aria-label="Filtrar casos"></div>
+      <div class="m-list" id="m-list"></div>
+    </section>
+    <section class="list-col" aria-label="Consultas de la sesión">
+      <div class="m-nav">
+        <a class="m-back" href="#/sessions"><span class="btn-icon" data-icon="chevron" aria-hidden="true"></span>Casos</a>
+        <span class="grow"></span>
+        <button class="m-more" id="m-more" aria-label="Acciones de la sesión" aria-expanded="false">⋯</button>
+      </div>
+      <header class="session-head" id="session-head">
+        <p class="empty">Todavía no hay sesiones. Pídele a Claude que investigue un caso, por ejemplo: «Investiga <span class="card-example">CASO-1234</span>». Aquí verás las consultas y los hallazgos.</p>
+      </header>
+      <div class="list-scroll" id="list-scroll">
+        <div class="th" aria-hidden="true"><span></span><span>svc</span><span>env</span><span>consulta</span><span class="n">filas</span><span class="n">ms</span><span class="n">hora</span></div>
+        <p class="filtered-empty" id="filtered-empty" hidden>Ninguna consulta coincide con el filtro.</p>
+        <ol class="timeline" id="timeline" aria-label="Consultas y notas"></ol>
+      </div>
+      <footer class="conclusion" id="conclusion" hidden>
+        <div class="conc-head">
+          <button class="conc-label link-plain" data-tip="Ver la nota completa"><span>Conclusión</span> · <span class="conc-kind"></span></button>
+          <span class="grow"></span>
+          <button class="ghost conc-copy" data-target="jira" data-tip="Copiar con formato para pegar en un comentario de Jira"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>jira</span></button>
+          <button class="ghost conc-copy" data-target="slack" data-tip="Copiar con formato para pegar en Slack"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>slack</span></button>
+        </div>
+        <p class="conc-text"></p>
+      </footer>
+      <button class="primary m-new-query" id="m-new-query"><span class="btn-icon" data-icon="spark" aria-hidden="true"></span><span>Nueva consulta</span></button>
+      <div class="col-resize" id="list-resize" role="separator" aria-orientation="vertical" tabindex="0"
+           aria-label="Ancho de la lista" data-tip="Arrastra para cambiar el ancho · doble clic: el de siempre" data-tip-place="right"></div>
+    </section>
+    <section class="inspector" id="inspector" aria-label="Detalle">
+      <div class="m-nav">
+        <button class="m-back" id="m-back-case"><span class="btn-icon" data-icon="chevron" aria-hidden="true"></span><span class="m-back-label">Caso</span></button>
+      </div>
+      <div class="inspector-empty" id="inspector-empty"><p class="empty">Elige una consulta de la lista para ver su resultado.</p></div>
+      <ul class="cards" id="cards"></ul>
+      <aside class="summary" id="summary" aria-label="Resumen de la sesión" hidden>
+        <h2 class="summary-title">Resumen de la sesión</h2>
+        <section class="panel" id="sum-stats"><h2>Gastos por servicio</h2><div class="stats" aria-label="Llamadas por servicio"></div></section>
+        <section class="panel thread-panel" id="sum-thread" hidden>
+          <h2><span class="btn-icon" data-icon="slack" aria-hidden="true"></span>Hilo de Slack</h2>
+          <p class="thread-hint">Lee las respuestas nuevas del hilo y, si hay algo, las analiza en esta sesión.</p>
+          <button class="slack-latest thread-check"><span class="btn-icon" data-icon="slack" aria-hidden="true"></span><span class="label">Revisar respuestas del hilo</span></button>
+          <div class="thread-status" aria-live="polite" hidden></div>
+        </section>
+        <section class="panel" id="sum-notes" hidden>
+          <h2>Conclusiones</h2>
+          <ul class="sum-notes"></ul>
+        </section>
+        <section class="panel" id="sum-draft" hidden>
+          <h2>Borrador para <span class="draft-card"></span></h2>
+          <p class="sum-draft-text"></p>
+          <div class="sum-actions">
+            <button class="copy-draft" data-target="jira" data-tip="Copiar con formato para pegar en un comentario de Jira"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Jira</span></button>
+            <button class="copy-draft" data-target="slack" data-tip="Copiar con formato para pegar en Slack"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Slack</span></button>
+            <button class="ghost see-draft">Ver completo</button>
+          </div>
+        </section>
+        <section class="panel" id="sum-sources" hidden>
+          <h2>Fuentes consultadas</h2>
+          <ul class="sum-sources"></ul>
+        </section>
+      </aside>
+    </section>
+  </div>
+
+</main>
+
+<footer class="statusbar" aria-label="Estado">
+  <button class="sb-conns" id="sb-conns" aria-expanded="false" aria-controls="conn-pop" data-tip="Estado de las conexiones"></button>
+  <button class="sb-msum" id="sb-msum" aria-controls="conn-pop"><span class="sb-dot" aria-hidden="true"></span><span class="sb-msum-text">conexiones</span></button>
+  <span class="sb-when"><span id="conn-when"></span><button class="icon-btn" id="recheck" data-tip="Revisar las conexiones ahora" aria-label="Revisar las conexiones ahora"></button></span>
+  <span class="grow"></span>
+  <button class="sb-item sb-remote" id="sb-remote" aria-expanded="false" aria-controls="remote-pop" hidden><span class="sb-dot" aria-hidden="true"></span><span class="sb-remote-text">remoto</span><span class="sb-remote-state"></span></button>
+  <button class="sb-item sb-slack" id="sb-slack" aria-expanded="false" aria-controls="slack-pop" hidden><span class="sb-dot" aria-hidden="true"></span><span class="sb-slack-text">slack</span></button>
+  <label class="sb-item sb-follow" data-tip="Cuando empieza o se retoma una sesión (tuya o de un análisis de Slack), el visor salta a ella.&#10;Desmárcalo para quedarte en la que estás leyendo." data-tip-place="top"><input type="checkbox" id="follow" checked><span>seguir activa</span></label>
+  <span class="sb-item sb-version"><span class="dot" id="conn" data-tip="Conexión en vivo con el servidor"></span><span id="version"></span></span>
+</footer>
+
+<div class="popover conn-pop" id="conn-pop" hidden>
+  <section class="conn-panel" aria-labelledby="conn-title">
+    <div class="conn-head">
+      <span class="conn-title" id="conn-title">Conexiones</span>
+      <span class="conn-summary" id="conn-summary"></span>
+    </div>
+    <div class="conn-body" id="conn-body">
+      <ul class="conn-list" id="conn-list"><li class="conn-empty">Sin chequeos todavía.</li></ul>
+    </div>
+  </section>
+</div>
+
+<div class="popover remote-pop" id="remote-pop" hidden>
+  <section class="conn-panel remote-panel" aria-labelledby="remote-title">
+    <div class="conn-head"><span class="conn-title" id="remote-title">Acceso remoto</span><span class="conn-when" id="remote-when"></span></div>
+    <p class="remote-status" id="remote-status" aria-live="polite"></p>
+    <div class="remote-link" id="remote-link" hidden><code></code></div>
+    <p class="remote-warn" id="remote-warn" hidden></p>
+    <div class="remote-actions">
+      <button class="primary" id="remote-copy" hidden><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Copiar link</span></button>
+      <button class="danger" id="remote-stop" hidden>Apagar</button>
+      <button class="primary" id="remote-start" hidden><span class="btn-icon" data-icon="external" aria-hidden="true"></span><span>Encender</span></button>
+    </div>
+  </section>
+</div>
+
+<div class="popover slack-pop" id="slack-pop" hidden>
+  <section class="conn-panel slack-panel" id="slack-panel" aria-labelledby="slack-title" hidden>
+    <div class="conn-head">
+      <span class="conn-title" id="slack-title">Slack</span>
+      <span class="slack-light" id="slack-light" aria-hidden="true"></span>
+      <span class="conn-when" id="slack-when"></span>
+      <button class="switch" role="switch" id="slack-toggle" aria-checked="false" aria-label="Vigilar el canal de soporte"></button>
+    </div>
+    <div class="conn-body" id="slack-body">
+      <p class="slack-status" id="slack-status" aria-live="polite"></p>
+      <div id="slack-alert"></div>
+      <button class="slack-latest" id="slack-latest" data-tip="Busca el último pedido del canal y lo analiza, aunque la vigilancia esté apagada.&#10;Si ya está analizado, te lleva a su sesión."><span class="btn-icon" data-icon="spark" aria-hidden="true"></span><span class="label">Analizar el último mensaje</span></button>
+      <button class="slack-pick" id="slack-pick" data-tip="Elige un día y, de los mensajes de ese día, cuál analizar (o volver a analizar)."><span class="btn-icon" data-icon="clock" aria-hidden="true"></span><span>Elegir un mensaje…</span></button>
+      <div class="slack-status" id="slack-manual" aria-live="polite" hidden></div>
+    </div>
+  </section>
+</div>
+
+<dialog id="palette" class="palette" aria-label="Ir a caso, consulta o comando">
+  <div class="pal-input">
+    <span class="btn-icon" data-icon="os" aria-hidden="true"></span>
+    <input type="search" id="search" class="search" placeholder="Busca un caso, texto en las sesiones o un comando" aria-label="Buscar casos, consultas y comandos" autocomplete="off" spellcheck="false">
+    <kbd>esc</kbd>
+  </div>
+  <div class="pal-body">
+    <ul class="pal-commands" id="pal-commands" aria-label="Comandos"></ul>
+    <div class="session-filters">
+      <div class="seg" role="group" aria-label="Origen de la sesión">
+        <button class="seg-btn" data-origin="all" aria-pressed="true"><span>Todas</span><span class="count"></span></button>
+        <button class="seg-btn" data-origin="card" aria-pressed="false"><span class="label">Cards</span><span class="count"></span></button>
+        <button class="seg-btn" data-origin="slack" aria-pressed="false"><span class="btn-icon" data-icon="slack" aria-hidden="true"></span><span>Slack</span><span class="count"></span></button>
+      </div>
+      <div class="refine" role="group" aria-label="Refinar">
+        <button class="chip-toggle" data-refine="errors" aria-pressed="false"><span class="btn-icon" data-icon="warn" aria-hidden="true"></span>Con errores</button>
+        <button class="chip-toggle" data-refine="week" aria-pressed="false"><span class="btn-icon" data-icon="clock" aria-hidden="true"></span>Esta semana</button>
+      </div>
+    </div>
+    <nav id="sessions" aria-label="Sesiones"></nav>
+    <div class="pager" id="session-pager" hidden>
+      <button class="ghost" id="pager-prev" aria-label="Página anterior">‹</button>
+      <span id="pager-info" aria-live="polite"></span>
+      <button class="ghost" id="pager-next" aria-label="Página siguiente">›</button>
+    </div>
+    <nav id="search-results" aria-label="Resultados de búsqueda" hidden></nav>
+  </div>
+  <div class="pal-foot"><span><kbd>↑</kbd><kbd>↓</kbd> moverse</span><span><kbd>↵</kbd> abrir</span><span><kbd>esc</kbd> cerrar</span></div>
+</dialog>
+
+<dialog id="card-modal" class="card-modal" aria-label="Consulta citada">
+  <div class="modal-bar">
+    <button class="ghost modal-goto">Ver en el timeline</button>
+    <button class="icon-btn modal-close" aria-label="Cerrar" data-icon="close"></button>
+  </div>
+  <ul class="modal-body"></ul>
+</dialog>
+<dialog id="slack-enable-modal" class="card-modal slack-enable-modal" aria-labelledby="slack-enable-title">
+  <div class="modal-bar">
+    <h2 id="slack-enable-title">Activar vigilancia de Slack</h2>
+    <button class="icon-btn modal-close" aria-label="Cerrar" data-icon="close"></button>
+  </div>
+  <div class="modal-body">
+    <p class="modal-desc">
+      Selecciona desde qué momento deseas comenzar a monitorear los mensajes del canal:
+    </p>
+    <div class="slack-lookback-options" role="radiogroup" aria-label="Momento de inicio">
+      <label class="lookback-option">
+        <input type="radio" name="slack-lookback" value="0" checked>
+        <div class="option-content">
+          <span class="option-title">⚡ Solo tiempo real (Recomendado)</span>
+          <span class="option-desc">Analiza únicamente los mensajes nuevos que lleguen a partir de ahora.</span>
+        </div>
+      </label>
+      <label class="lookback-option lookback-option-custom">
+        <input type="radio" name="slack-lookback" value="custom">
+        <div class="option-content">
+          <span class="option-title">🕒 Mensajes anteriores</span>
+          <span class="option-desc">
+            Analizar mensajes recibidos en las últimas
+            <span class="lookback-input-group">
+              <input type="number" id="slack-custom-hours" min="1" max="24" value="1" step="1" aria-label="Horas hacia atrás">
+              <span class="unit">horas</span>
+            </span>
+            (mínimo 1 h, máximo 24 h).
+          </span>
+          <div class="quick-presets">
+            <button type="button" class="chip-preset" data-hours="1">1h</button>
+            <button type="button" class="chip-preset" data-hours="2">2h</button>
+            <button type="button" class="chip-preset" data-hours="3">3h</button>
+            <button type="button" class="chip-preset" data-hours="6">6h</button>
+            <button type="button" class="chip-preset" data-hours="12">12h</button>
+            <button type="button" class="chip-preset" data-hours="24">24h</button>
+          </div>
+        </div>
+      </label>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="ghost modal-cancel">Cancelar</button>
+      <button type="button" class="primary modal-confirm">Activar vigilancia</button>
+    </div>
+  </div>
+</dialog>
+<template id="tpl-draft">
+  <li class="card draft">
+    <div class="card-head">
+      <span class="svc-icon" aria-hidden="true"></span>
+      <span class="purpose">Borrador para <span class="draft-card"></span></span>
+      <span class="meta">no publicado</span>
+      <button class="draft-history" hidden aria-haspopup="dialog">Editado</button>
+      <button class="copy-draft" data-target="jira" data-tip="Copiar con formato para pegar en un comentario de Jira"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Jira</span></button>
+      <button class="copy-draft" data-target="slack" data-tip="Copiar con formato para pegar en Slack"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Slack</span></button>
+      <time></time>
+    </div>
+    <p class="note-text"></p>
+  </li>
+</template>
+
+<template id="tpl-note">
+  <li class="card note">
+    <div class="card-head">
+      <span class="svc-icon" aria-hidden="true"></span>
+      <span class="purpose">Nota de Claude</span>
+      <time></time>
+    </div>
+    <p class="note-text"></p>
+  </li>
+</template>
+`;
 
 // Servicio por prefijo de tool (core/model.js). Los íconos están en core/icons.js.
 const { SERVICES, svcOf } = model;
@@ -125,21 +399,11 @@ function renderSessions() {
   );
 }
 
-document.querySelectorAll(".seg-btn").forEach((btn) =>
-  btn.addEventListener("click", () => setSessionFilter({ origin: btn.dataset.origin }))
-);
-document.querySelectorAll(".chip-toggle").forEach((btn) =>
-  btn.addEventListener("click", () => setSessionFilter({ [btn.dataset.refine]: !state.sessionFilter[btn.dataset.refine] }))
-);
-
 function goSessionPage(delta) {
   state.sessionPage += delta;
   renderSessions();
   $("#sessions").scrollTop = 0;
 }
-$("#pager-prev").addEventListener("click", () => goSessionPage(-1));
-$("#pager-next").addEventListener("click", () => goSessionPage(1));
-
 // La dirección la lee core/router.js: #/sessions/12/<clave> apunta a una tarjeta (el query_id de una consulta o
 // "e<id>" de una nota o borrador).
 const sessionFromHash = () => router.current().session;
@@ -178,7 +442,8 @@ function focusCard(key) {
 // --- análisis automático en curso -------------------------------------------------------------------------
 // El motor deja en la sesión el avance de cada análisis (slack.progress: start, cada paso y end). Aquí se arma una
 // tarjeta que lo muestra en vivo: qué está haciendo ahora, el recorrido de pasos y el tiempo; al terminar se pliega.
-const runCard = (() => {
+let runCard = null;
+function createRunCard() {
   const ICON = { slack: "slack", skill: "skills", code: "terminal", jira: "link", note: "note", knowledge: "db",
     os: "os", db: "db", cw: "cw", docs: "link", write: "draft", review: "refresh", tool: "terminal" };
   const EFFORT = { low: "bajo", medium: "medio", high: "alto", xhigh: "muy alto", max: "máximo" };
@@ -293,7 +558,7 @@ const runCard = (() => {
     if (Date.now() - run.last > STALE_MS) return finish({ status: "stale" });
     $(".run-clock", run.el).textContent = clock(Date.now() - run.start);
   }
-  setInterval(tick, 1000);
+  lifetime.every(tick, 1000);
 
   return {
     apply(ev, p, live) {
@@ -315,7 +580,7 @@ const runCard = (() => {
       return run && !run.done ? run.el : null;
     },
   };
-})();
+}
 
 function linkQueryIds(el, text) {
   const parts = [];
@@ -346,7 +611,7 @@ function linkQueryIds(el, text) {
 
 // El modal muestra la tarjeta misma (no una copia): sigue recibiendo eventos en vivo y sus tablas conservan
 // filtros y orden. Sirve para ver la consulta que cita una nota sin dejar la nota del inspector.
-const cardModal = $("#card-modal");
+let cardModal = null;
 let modalHome = null;
 
 function openCardModal(id) {
@@ -367,16 +632,6 @@ function closeCardModal() {
   modalHome = null;
   if (cardModal.open) cardModal.close();
 }
-
-cardModal.addEventListener("close", closeCardModal);
-// Clic en el fondo (fuera del contenido) cierra.
-cardModal.addEventListener("click", (e) => e.target === cardModal && cardModal.close());
-$(".modal-close", cardModal).addEventListener("click", () => cardModal.close());
-$(".modal-goto", cardModal).addEventListener("click", () => {
-  // El evento close llega después: la tarjeta tiene que volver al timeline antes de buscarla.
-  closeCardModal();
-  focusCard(cardModal.dataset.key);
-});
 
 // Las acciones que cambian algo llevan un header propio (el servidor rechaza las que no lo traen).
 function action(url, body) {
@@ -476,7 +731,8 @@ function sessionLoaded(id) {
 
 // «Revisar respuestas del hilo» en una sesión que viene de Slack: lee lo nuevo del hilo y, si hay algo, lo analiza
 // en esta misma sesión (las tarjetas llegan por SSE como cualquier evento). Aquí solo su panel de la columna derecha.
-const threadCheck = (() => {
+let threadCheck = null;
+function createThreadCheck() {
   const BUSY = ["searching", "queued"];
   const panel = $("#sum-thread");
   let timer = null;
@@ -554,7 +810,7 @@ const threadCheck = (() => {
 
   $(".thread-check", panel).addEventListener("click", () => threadCheck.start(state.current));
   return { reset, load, start };
-})();
+}
 
 // --- cabecera: título, contadores y filtros ---------------------------------------------------------------
 
@@ -842,17 +1098,6 @@ function renderConclusion() {
   box.conclusion = c.text;
 }
 
-$("#conclusion .conc-label").addEventListener("click", () => focusCard($("#conclusion").dataset.key));
-$("#conclusion .conc-text").addEventListener("click", () => focusCard($("#conclusion").dataset.key));
-document.querySelectorAll("#conclusion .conc-copy").forEach((button) =>
-  button.addEventListener("click", (e) => $("#conclusion").conclusion && copyDraft(e.currentTarget, $("#conclusion").conclusion))
-);
-
-document.querySelectorAll("#sum-draft .copy-draft").forEach((button) =>
-  button.addEventListener("click", (e) => state.session.draft && copyDraft(e.currentTarget, state.session.draft.text))
-);
-$("#sum-draft .see-draft").addEventListener("click", () => state.session.draft && focusCard(state.session.draft.key));
-
 // --- eventos ---------------------------------------------------------------------------------------------
 
 // Un evento de la sesión va al store (core/store.js), que actualiza el modelo; Consola lo dibuja cuando el store le
@@ -861,7 +1106,6 @@ function applyEvent(ev, live = true) {
   store.apply(ev, live);
 }
 
-store.subscribe(renderBatch);
 
 function renderBatch(batch) {
   let live = false;
@@ -1362,18 +1606,6 @@ function moveSelection(delta) {
   next.scrollIntoView({ block: "nearest" });
 }
 
-document.addEventListener("keydown", (e) => {
-  if (currentView() !== "sessions" || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.target.closest?.("input, textarea, select, [contenteditable], dialog")) return;
-  if (document.querySelector("dialog[open]")) return;
-  if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); moveSelection(1); }
-  else if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); moveSelection(-1); }
-  else if (e.key === "/") {
-    const input = $("#session-head .card-search");
-    if (input) { e.preventDefault(); input.focus(); }
-  }
-});
-
 // --- conexiones ------------------------------------------------------------------------------------------
 
 // Los sistemas (y su nombre corto) llegan en /api/meta, desde config.toml.
@@ -1447,7 +1679,8 @@ function setConnWhen(text, tip = "") {
 
 
 // El resumen del popover de conexiones. expand() lo abre (lo usa la guía).
-const connPanel = (() => {
+let connPanel = null;
+function createConnPanel() {
   const summary = $("#conn-summary");
   $("#sb-conns").addEventListener("click", () => popovers.toggle($("#conn-pop"), $("#sb-conns")));
   $("#sb-msum").addEventListener("click", () => popovers.toggle($("#conn-pop"), $("#sb-msum")));
@@ -1462,7 +1695,7 @@ const connPanel = (() => {
     summary.innerHTML = parts.join("");
   }
   return { update, expand: () => popovers.show($("#conn-pop"), isMobile() ? $("#sb-msum") : $("#sb-conns")) };
-})();
+}
 
 // Corre doctor en el servidor (sin reparar túneles). Lo usan el panel lateral y Ajustes.
 let rechecking = null;
@@ -1495,9 +1728,6 @@ function recheckHealth() {
   })();
   return rechecking;
 }
-$("#recheck").innerHTML = ICONS.refresh;
-$("#recheck").addEventListener("click", recheckHealth);
-
 // --- en vivo ---------------------------------------------------------------------------------------------
 
 // En vivo: core/stream.js (SSE, o por pedidos si el SSE no llega). Aquí solo el punto de la barra de estado.
@@ -1510,7 +1740,7 @@ function streamStatus(status) {
 
 async function handleStreamEvent(ev) {
   // En la demo de la guía no se pinta nada real; al salir se recarga todo.
-  if (typeof onboarding !== "undefined" && onboarding.demo) return;
+  if (onboarding?.demo) return;
   const started = await session.receive(ev); // la lista de sesiones y el modelo (core/session.js)
   if (started && ($("#follow").checked || state.current == null)) {
     // En Ajustes no se cambia de pantalla: la sesión nueva queda lista para cuando vuelva.
@@ -1573,15 +1803,8 @@ function route() {
   else if (cardKeyFromHash()) focusCard(cardKeyFromHash());
 }
 
-router.onChange(route);
 
 // Los "hace X min" envejecen solos.
-setInterval(() => {
-  renderSessions();
-  renderHead();
-  if (health && !rechecking && !recheckFailed) $("#conn-when").textContent = `revisado ${relTime(health.ts)}`;
-}, 30_000);
-
 // --- búsqueda entre sesiones -----------------------------------------------------------------------------
 
 const KIND = {
@@ -1595,11 +1818,6 @@ const KIND = {
 };
 
 let searchTimer;
-$("#search").addEventListener("input", (e) => {
-  clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => runSearch(e.target.value.trim()), 250);
-});
-
 async function runSearch(q) {
   const results = $("#search-results");
   const searching = q.length >= 2;
@@ -1644,7 +1862,8 @@ function highlight(el, text, q) {
 
 // --- visor remoto: estado en la barra, link, copiar y apagar ------------------------------------------------------
 // Lo enciende el agente (remote_start) o `casebook remote start`; aquí se ve, se copia el link y se apaga.
-const remoteView = (() => {
+let remoteView = null;
+function createRemoteView() {
   const bar = $("#sb-remote");
   const pop = $("#remote-pop");
   let st = null;
@@ -1718,7 +1937,7 @@ const remoteView = (() => {
   });
   $("#remote-stop").addEventListener("click", stop);
   $("#remote-start").addEventListener("click", start);
-  setInterval(refresh, 15_000);
+  lifetime.every(refresh, 15_000);
   return {
     refresh,
     start: () => {
@@ -1731,7 +1950,7 @@ const remoteView = (() => {
       return !!st?.active;
     },
   };
-})();
+}
 
 // --- pestañas de casos ------------------------------------------------------------------------------------
 // Los casos abiertos, en el orden en que se abrieron. Se recuerdan en este navegador; abrir una sesión (a mano o
@@ -1807,11 +2026,10 @@ function renderTabs() {
   }));
 }
 
-$("#tab-add").addEventListener("click", () => palette.open());
-
 // --- paleta de comandos (⌘K) -----------------------------------------------------------------------------
 // Ir a un caso (la lista de sesiones con sus filtros), buscar texto en todas las sesiones y correr un comando.
-const palette = (() => {
+let palette = null;
+function createPalette() {
   const dialog = $("#palette");
   const input = $("#search");
   const COMMANDS = [
@@ -1898,7 +2116,7 @@ const palette = (() => {
     if (e.target.closest("#sessions a, #search-results a")) close();
   });
   $("#cmdk-open").addEventListener("click", open);
-  document.addEventListener("keydown", (e) => {
+  lifetime.listen(document, "keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       if (dialog.open) close();
@@ -1911,7 +2129,7 @@ const palette = (() => {
     $("#tab-add").dataset.tip = "Abrir otro caso (Ctrl K)";
   }
   return { open, close };
-})();
+}
 
 // --- mobile: tres pantallas, Casos → Caso → Consulta ----------------------------------------------------------
 // La pantalla sale de la dirección: #/sessions (casos), #/sessions/<id> (el caso), #/sessions/<id>/<clave> (la
@@ -1928,25 +2146,8 @@ function setMobileScreen() {
   $(".list-col").classList.remove("menu-open");
   $("#m-more").setAttribute("aria-expanded", "false");
 }
-mobileQuery.addEventListener("change", () => {
-  setMobileScreen();
-  renderMobileCases();
-});
-
 // «‹ SUP-42»: si se llegó desde el caso, atrás; si se abrió el link directo, al caso.
-$("#m-back-case").addEventListener("click", () => {
-  if (history.state?.mobile) history.back();
-  else router.go({ session: state.current });
-});
-$("#m-new-query").addEventListener("click", () => casebook.ui.manualEditor?.openNew());
-$("#m-palette").addEventListener("click", () => palette.open());
 // «⋯» del caso: muestra las acciones de la sesión (resumen, consulta, card, Markdown) y el loop.
-$("#m-more").addEventListener("click", (e) => {
-  const open = !$(".list-col").classList.contains("menu-open");
-  $(".list-col").classList.toggle("menu-open", open);
-  e.currentTarget.setAttribute("aria-expanded", String(open));
-});
-
 // La lista de casos: filtros propios (todos, cards, slack, errores), búsqueda y agrupada por día.
 const mobileCases = { filter: "all", text: "", hits: [] };
 const M_FILTERS = [
@@ -2030,104 +2231,187 @@ function renderMobileCases() {
 }
 
 let mobileSearchTimer;
-$("#m-search").addEventListener("input", (e) => {
-  mobileCases.text = e.target.value.trim();
-  renderMobileCases();
-  clearTimeout(mobileSearchTimer);
-  mobileSearchTimer = setTimeout(async () => {
-    const q = mobileCases.text;
-    mobileCases.hits = q.length >= 2 ? await actions.search(q).catch(() => []) : [];
-    if (q === mobileCases.text) renderMobileCases();
-  }, 250);
+
+// --- montar y desmontar ------------------------------------------------------------------------------------
+
+casebook.templates.register({
+  id: "consola",
+  async mount(root) {
+    root.innerHTML = CONSOLA_MARKUP;
+    fillIcons(root);
+    palette = createPalette();
+    remoteView = createRemoteView();
+    connPanel = createConnPanel();
+    threadCheck = createThreadCheck();
+    runCard = createRunCard();
+    document.querySelectorAll(".seg-btn").forEach((btn) =>
+      btn.addEventListener("click", () => setSessionFilter({ origin: btn.dataset.origin }))
+    );
+    document.querySelectorAll(".chip-toggle").forEach((btn) =>
+      btn.addEventListener("click", () => setSessionFilter({ [btn.dataset.refine]: !state.sessionFilter[btn.dataset.refine] }))
+    );
+    $("#pager-prev").addEventListener("click", () => goSessionPage(-1));
+    $("#pager-next").addEventListener("click", () => goSessionPage(1));
+    cardModal = $("#card-modal");
+    cardModal.addEventListener("close", closeCardModal);
+    // Clic en el fondo (fuera del contenido) cierra.
+    cardModal.addEventListener("click", (e) => e.target === cardModal && cardModal.close());
+    $(".modal-close", cardModal).addEventListener("click", () => cardModal.close());
+    $(".modal-goto", cardModal).addEventListener("click", () => {
+      // El evento close llega después: la tarjeta tiene que volver al timeline antes de buscarla.
+      closeCardModal();
+      focusCard(cardModal.dataset.key);
+    });
+    $("#conclusion .conc-label").addEventListener("click", () => focusCard($("#conclusion").dataset.key));
+    $("#conclusion .conc-text").addEventListener("click", () => focusCard($("#conclusion").dataset.key));
+    document.querySelectorAll("#conclusion .conc-copy").forEach((button) =>
+      button.addEventListener("click", (e) => $("#conclusion").conclusion && copyDraft(e.currentTarget, $("#conclusion").conclusion))
+    );
+    document.querySelectorAll("#sum-draft .copy-draft").forEach((button) =>
+      button.addEventListener("click", (e) => state.session.draft && copyDraft(e.currentTarget, state.session.draft.text))
+    );
+    $("#sum-draft .see-draft").addEventListener("click", () => state.session.draft && focusCard(state.session.draft.key));
+    lifetime.onEnd(store.subscribe(renderBatch));
+    lifetime.listen(document, "keydown", (e) => {
+      if (currentView() !== "sessions" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.target.closest?.("input, textarea, select, [contenteditable], dialog")) return;
+      if (document.querySelector("dialog[open]")) return;
+      if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); moveSelection(1); }
+      else if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); moveSelection(-1); }
+      else if (e.key === "/") {
+        const input = $("#session-head .card-search");
+        if (input) { e.preventDefault(); input.focus(); }
+      }
+    });
+    $("#recheck").innerHTML = ICONS.refresh;
+    $("#recheck").addEventListener("click", recheckHealth);
+    lifetime.onEnd(router.onChange(route));
+    lifetime.every(() => {
+      renderSessions();
+      renderHead();
+      if (health && !rechecking && !recheckFailed) $("#conn-when").textContent = `revisado ${relTime(health.ts)}`;
+    }, 30_000);
+    $("#search").addEventListener("input", (e) => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => runSearch(e.target.value.trim()), 250);
+    });
+    $("#tab-add").addEventListener("click", () => palette.open());
+    lifetime.listen(mobileQuery, "change", () => {
+      setMobileScreen();
+      renderMobileCases();
+    });
+    $("#m-back-case").addEventListener("click", () => {
+      if (history.state?.mobile) history.back();
+      else router.go({ session: state.current });
+    });
+    $("#m-new-query").addEventListener("click", () => casebook.ui.manualEditor?.openNew());
+    $("#m-palette").addEventListener("click", () => palette.open());
+    $("#m-more").addEventListener("click", (e) => {
+      const open = !$(".list-col").classList.contains("menu-open");
+      $(".list-col").classList.toggle("menu-open", open);
+      e.currentTarget.setAttribute("aria-expanded", String(open));
+    });
+    $("#m-search").addEventListener("input", (e) => {
+      mobileCases.text = e.target.value.trim();
+      renderMobileCases();
+      clearTimeout(mobileSearchTimer);
+      mobileSearchTimer = setTimeout(async () => {
+        const q = mobileCases.text;
+        mobileCases.hits = q.length >= 2 ? await actions.search(q).catch(() => []) : [];
+        if (q === mobileCases.text) renderMobileCases();
+      }, 250);
+    });
+    // --- ancho de la lista: el borde con el inspector se arrastra (o ←/→ con el foco), doble clic vuelve al de siempre ---
+    (() => {
+      const KEY = "casebook-list-w", MIN = 360, MIN_INSPECTOR = 420;
+      const handle = $("#list-resize"), consoleEl = $("#sessions-view"), list = $(".list-col");
+      if (!handle || !consoleEl || !list) return;
+      let wanted = null; // el ancho que eligió; si la ventana se achica se ajusta, pero vuelve a este al agrandarla
+      try { wanted = Number(localStorage.getItem(KEY)) || null; } catch {}
+      const max = () => Math.max(MIN, consoleEl.getBoundingClientRect().width - MIN_INSPECTOR);
+      const show = () => {
+        if (wanted == null) { consoleEl.style.removeProperty("--list-w"); return; }
+        const px = Math.round(Math.min(max(), Math.max(MIN, wanted)));
+        consoleEl.style.setProperty("--list-w", `${px}px`);
+        handle.setAttribute("aria-valuenow", String(px));
+      };
+      const set = (w, save = true) => {
+        wanted = Math.round(Math.min(max(), Math.max(MIN, w)));
+        show();
+        if (save) try { localStorage.setItem(KEY, String(wanted)); } catch {}
+      };
+      const width = () => list.getBoundingClientRect().width;
+      handle.setAttribute("aria-valuemin", String(MIN));
+      show();
+
+      handle.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        handle.setPointerCapture(e.pointerId);
+        const startX = e.clientX, startW = width();
+        document.body.classList.add("resizing-cols");
+        const move = (ev) => set(startW + ev.clientX - startX, false);
+        const up = () => {
+          handle.removeEventListener("pointermove", move);
+          handle.removeEventListener("pointerup", up);
+          handle.removeEventListener("pointercancel", up);
+          document.body.classList.remove("resizing-cols");
+          set(width());
+        };
+        handle.addEventListener("pointermove", move);
+        handle.addEventListener("pointerup", up);
+        handle.addEventListener("pointercancel", up);
+      });
+      const reset = () => {
+        wanted = null;
+        show();
+        handle.removeAttribute("aria-valuenow");
+        try { localStorage.removeItem(KEY); } catch {}
+      };
+      handle.addEventListener("dblclick", reset);
+      handle.addEventListener("keydown", (e) => {
+        const step = e.shiftKey ? 64 : 16;
+        if (e.key === "ArrowLeft") set(width() - step);
+        else if (e.key === "ArrowRight") set(width() + step);
+        else if (e.key === "Home") reset();
+        else return;
+        e.preventDefault();
+      });
+      lifetime.listen(window, "resize", show);
+    })();
+    // Las vistas compartidas y las piezas que viven en el marcado de Consola.
+    const main = $("main", root);
+    settingsView = createSettingsView(main);
+    skillsView = createSkillsView(main);
+    knowledgeView = createKnowledgeView(main);
+    slackPanel = createSlackPanel();
+    $("#slack-pick").addEventListener("click", () => slackPick.open()); // el elegidor de mensajes es compartido
+    onboarding = createOnboarding();
+    fillIcons(root);
+    const meta = state.meta;
+    // Textos del pack: el filtro de cards y el ejemplo de la ayuda.
+    $('.seg-btn[data-origin="card"] .label').textContent = meta.card_prefix || "Cards";
+    document.querySelectorAll(".card-example").forEach((el) => (el.textContent = meta.card_example || "CASO-1234"));
+    $("#version").textContent = meta.version ? `v${meta.version}` : "";
+    renderHealth(store.state.health);
+    void recheckHealth();
+    renderSessions();
+    const id = sessionFromHash() ?? state.sessions[0]?.id ?? null;
+    if (id != null && currentView() === "sessions" && sessionFromHash() == null && !isMobile()) {
+      router.replace({ session: id });
+    }
+    showView(currentView());
+    await openSession(id);
+    if (currentView() === "settings") settingsView.show();
+    skillsView.init(); // el aviso en el ícono de Skills si una skill del repo no está bien instalada
+    if (currentView() === "skills") skillsView.show();
+    if (currentView() === "knowledge") knowledgeView.show();
+    remoteView.refresh();
+  },
+  unmount() {
+    if (cardModal?.open) cardModal.close();
+    resetSessionState();
+  },
+  onEvent: handleStreamEvent,
+  onStatus: streamStatus,
 });
-
-// --- ancho de la lista: el borde con el inspector se arrastra (o ←/→ con el foco), doble clic vuelve al de siempre ---
-(() => {
-  const KEY = "casebook-list-w", MIN = 360, MIN_INSPECTOR = 420;
-  const handle = $("#list-resize"), consoleEl = $("#sessions-view"), list = $(".list-col");
-  if (!handle || !consoleEl || !list) return;
-  let wanted = null; // el ancho que eligió; si la ventana se achica se ajusta, pero vuelve a este al agrandarla
-  try { wanted = Number(localStorage.getItem(KEY)) || null; } catch {}
-  const max = () => Math.max(MIN, consoleEl.getBoundingClientRect().width - MIN_INSPECTOR);
-  const show = () => {
-    if (wanted == null) { consoleEl.style.removeProperty("--list-w"); return; }
-    const px = Math.round(Math.min(max(), Math.max(MIN, wanted)));
-    consoleEl.style.setProperty("--list-w", `${px}px`);
-    handle.setAttribute("aria-valuenow", String(px));
-  };
-  const set = (w, save = true) => {
-    wanted = Math.round(Math.min(max(), Math.max(MIN, w)));
-    show();
-    if (save) try { localStorage.setItem(KEY, String(wanted)); } catch {}
-  };
-  const width = () => list.getBoundingClientRect().width;
-  handle.setAttribute("aria-valuemin", String(MIN));
-  show();
-
-  handle.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    handle.setPointerCapture(e.pointerId);
-    const startX = e.clientX, startW = width();
-    document.body.classList.add("resizing-cols");
-    const move = (ev) => set(startW + ev.clientX - startX, false);
-    const up = () => {
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-      handle.removeEventListener("pointercancel", up);
-      document.body.classList.remove("resizing-cols");
-      set(width());
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
-    handle.addEventListener("pointercancel", up);
-  });
-  const reset = () => {
-    wanted = null;
-    show();
-    handle.removeAttribute("aria-valuenow");
-    try { localStorage.removeItem(KEY); } catch {}
-  };
-  handle.addEventListener("dblclick", reset);
-  handle.addEventListener("keydown", (e) => {
-    const step = e.shiftKey ? 64 : 16;
-    if (e.key === "ArrowLeft") set(width() - step);
-    else if (e.key === "ArrowRight") set(width() + step);
-    else if (e.key === "Home") reset();
-    else return;
-    e.preventDefault();
-  });
-  window.addEventListener("resize", show);
-})();
-
-(async function main() {
-  fillIcons();
-  await pwa.waitForServer(); // desde afuera, si casebook está apagado: lo dice y espera a que vuelva
-  // Se fija el cursor antes de cargar, así no se pierde nada entre la carga y la conexión SSE.
-  // meta y health pueden faltar si el servidor es de una versión anterior (el estático se lee del disco).
-  const [{ latest_event_id }, meta, lastHealth] = await Promise.all([
-    actions.state(),
-    actions.meta(state.meta),
-    actions.health(),
-  ]);
-  state.meta = meta;
-  // Textos del pack: el filtro de cards y el ejemplo de la ayuda.
-  $('.seg-btn[data-origin="card"] .label').textContent = meta.card_prefix || "Cards";
-  document.querySelectorAll(".card-example").forEach((el) => (el.textContent = meta.card_example || "CASO-1234"));
-  $("#version").textContent = meta.version ? `v${meta.version}` : "";
-  renderHealth(lastHealth);
-  void recheckHealth();
-  await loadSessions();
-  const id = sessionFromHash() ?? state.sessions[0]?.id ?? null;
-  if (id != null && currentView() === "sessions" && sessionFromHash() == null && !isMobile()) {
-    router.replace({ session: id });
-  }
-  showView(currentView());
-  await openSession(id);
-  if (currentView() === "settings") settingsView.show();
-  skillsView.init(); // el aviso en el ícono de Skills si una skill del repo no está bien instalada
-  if (currentView() === "skills") skillsView.show();
-  if (currentView() === "knowledge") knowledgeView.show();
-  stream.start({ after: latest_event_id, onEvent: handleStreamEvent, onStatus: streamStatus });
-  remoteView.refresh();
-})();
