@@ -40,6 +40,7 @@ const SHELL = [
   "/static/ui/card-modal.js",
   "/static/ui/palette.js",
   "/static/ui/slack-panel.js",
+  "/static/ui/session-cards.js",
   "/static/manual.js",
   "/static/settings.js",
   "/static/skills.js",

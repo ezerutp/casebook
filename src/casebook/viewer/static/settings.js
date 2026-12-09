@@ -93,9 +93,9 @@ function createSettingsView(slot) {
     const r = await api.fetch("/api/settings");
     data = await r.json();
     // Credenciales lista los sistemas de /api/meta; si se entró directo a Ajustes puede no haber llegado todavía.
-    if (!state.meta.systems?.length) {
+    if (!store.state.meta.systems?.length) {
       const m = await api.fetch("/api/meta").then((res) => (res.ok ? res.json() : null), () => null);
-      if (m) state.meta = m;
+      if (m) store.set("meta", m);
     }
     draft = {};
     render();
@@ -406,7 +406,7 @@ function createSettingsView(slot) {
       flashSaved();
       if (typeof slackPanel !== "undefined") slackPanel.refresh(); // el toggle del panel de Slack (barra de estado)
       // "Abrir card" depende de jira.base_url.
-      state.meta.jira_base_url = byKey("jira.base_url").running;
+      store.state.meta.jira_base_url = byKey("jira.base_url").running;
     } finally {
       btn.disabled = false;
     }
@@ -424,7 +424,7 @@ function createSettingsView(slot) {
   // --- credenciales y conexiones ------------------------------------------------------------------------
 
   function credentials(el) {
-    (state.meta.systems || []).forEach((c) => {
+    (store.state.meta.systems || []).forEach((c) => {
       const row = document.createElement("div");
       row.className = "cred";
       row.dataset.check = c.check;
@@ -449,7 +449,7 @@ function createSettingsView(slot) {
       const b = e.currentTarget;
       b.disabled = true;
       $(".when", foot).textContent = "revisando…";
-      await recheckHealth();
+      await casebook.ui.recheckHealth?.();
       b.disabled = false;
     });
     el.append(foot);
@@ -458,7 +458,7 @@ function createSettingsView(slot) {
 
   function paintCredentials(el = document.getElementById("set-credenciales")) {
     if (!el) return;
-    const h = health;
+    const h = store.state.health;
     const words = { ok: "vigente", warn: "con aviso", fail: "falla" };
     const rank = { ok: 0, warn: 1, fail: 2 };
     el.querySelectorAll(".cred").forEach((row) => {

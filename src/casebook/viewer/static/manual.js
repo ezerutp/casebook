@@ -1,7 +1,7 @@
 // Editor de consultas del ingeniero: «Editar y ejecutar» desde una tarjeta o «+ Consulta» nueva. Elige fuente,
 // entorno, tipo y esquema; valida en seco con los mismos guards de las tools (y estima el costo en CloudWatch)
 // mientras escribes, y la consulta corre en la sesión como una más (origin "manual").
-/* global $, state, action, notice, errorText, ICONS, envTone, focusCard, fillIcons */
+/* global $, store, action, notice, errorText, ICONS, envTone, sessionCards, fillIcons */
 
 const manualEditor = (() => {
   const dlg = $("#manual-editor");
@@ -43,7 +43,7 @@ const manualEditor = (() => {
   // --- abrir ---------------------------------------------------------------------------------------------------
 
   async function openNew(preset = {}) {
-    if (state.current == null) return;
+    if (store.state.current == null) return;
     await loadOptions();
     if (!sources().length) {
       notice("No hay fuentes configuradas", "Agrega OpenSearch, MySQL o CloudWatch en Ajustes → Fuentes.", "warn");
@@ -51,7 +51,7 @@ const manualEditor = (() => {
     }
     const svc = preset.svc && source(preset.svc) ? preset.svc : sources()[0].svc;
     form = { svc, env: preset.env || source(svc).envs[0]?.name, tool: preset.tool || TOOLS[svc][0].tool,
-             runMode: "new", parent: null, sessionId: state.current };
+             runMode: "new", parent: null, sessionId: store.state.current };
     el("#manual-editor-title").textContent = "Nueva consulta";
     el(".me-parent").hidden = true;
     render();
@@ -345,8 +345,7 @@ const manualEditor = (() => {
     const { query_id } = await r.json();
     dlg.close();
     notice("Consulta lanzada", "Queda en la sesión como tuya; el agente la ve como evidencia.", "ok");
-    if (state.cards.has(query_id)) focusCard(query_id);
-    else state.focusNext = query_id;
+    sessionCards.focusWhenReady(query_id);
   }
 
   // --- eventos -------------------------------------------------------------------------------------------------
