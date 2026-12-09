@@ -12,12 +12,13 @@ from pathlib import Path
 import uvicorn
 from fastapi import Body, Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from typing import Any
 
 from .. import __version__, config, export, skills
+from . import templates
 from ..config import Config
 from ..push import Notifier, Push
 from ..remote import Remote, RemoteError
@@ -146,6 +147,13 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
     app.state.remote = remote = Remote(app, cfg)  # Tailscale Serve, si el agente lo encendió
     # Avisos al celular: la clave VAPID va junto a la base, con las suscripciones.
     app.state.push = push = Push(store, store.path.parent / "push_vapid.pem")
+    # La plantilla elegida y un contador que sube al cambiarla: los otros visores abiertos se enteran por el SSE
+    # (evento «template») o por el header de /api/events, sin pasar por la tabla events (no es de una sesión).
+    app.state.template = cfg.viewer_template
+    app.state.template_rev = 0
+
+    def current_template() -> str:
+        return templates.resolve(app.state.template, templates.discover()[0])
 
     @app.middleware("http")
     async def no_stale_assets(request: Request, call_next):
@@ -157,14 +165,26 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
         return response
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
+    # index.html lleva el JSON de arranque (la plantilla de config.toml y las válidas): el <head> elige la plantilla
+    # y carga sus estilos antes del primer pintado.
     @app.get("/", include_in_schema=False)
-    def index() -> FileResponse:
-        return FileResponse(STATIC / "index.html")
+    def index() -> HTMLResponse:
+        config.refresh(cfg)
+        return HTMLResponse(templates.render_index(cfg.viewer_template, templates.discover()[0]))
 
-    # La app instalada (PWA): el worker va en la raíz para que su alcance sea todo el visor.
+    # La app instalada (PWA): el worker va en la raíz para que su alcance sea todo el visor. Se arma con los archivos
+    # de las plantillas y una versión que cambia con cualquiera de ellos.
     @app.get("/sw.js", include_in_schema=False)
-    def service_worker() -> FileResponse:
-        return FileResponse(STATIC / "sw.js", media_type="text/javascript")
+    def service_worker() -> Response:
+        return Response(templates.render_worker(templates.discover()[0]), media_type="text/javascript")
+
+    @app.get("/api/templates")
+    def list_templates() -> dict:
+        """Las plantillas válidas (por carpeta, sin registro a mano), la elegida en config.toml y la que se usa."""
+        config.refresh(cfg)
+        valid, invalid = templates.discover()
+        return {"template": templates.resolve(cfg.viewer_template, valid), "chosen": cfg.viewer_template,
+                "default": templates.DEFAULT, "templates": valid, "invalid": invalid}
 
     @app.get("/manifest.webmanifest", include_in_schema=False)
     def manifest() -> FileResponse:
@@ -425,6 +445,12 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
         if cfg.source is None:
             raise HTTPException(409, "este visor no tiene un config.toml asociado")
         values = dict(body.values)
+        if "viewer.template" in values:
+            # Las opciones son las carpetas válidas, no una lista fija.
+            valid = {t["id"] for t in templates.discover()[0]}
+            if values["viewer.template"] not in valid:
+                raise HTTPException(422, f"viewer.template: no hay una plantilla {values['viewer.template']!r} "
+                                         f"(hay: {', '.join(sorted(valid))})")
         watcher = getattr(app.state, "watcher", None)
         if watcher is not None and isinstance(values.get("slack.watch"), bool):
             # El switch de Ajustes pasa por el vigilante, igual que el del panel: así fija desde dónde vigilar
@@ -437,6 +463,9 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
             config.save(values, cfg.source, cfg.pack_arg)
         except config.SettingError as exc:
             raise HTTPException(422, str(exc)) from exc
+        if "viewer.template" in values and values["viewer.template"] != app.state.template:
+            app.state.template = values["viewer.template"]
+            app.state.template_rev += 1  # los otros visores abiertos la cambian solos
         return settings_payload()
 
     def skill_call(fn, name: str) -> dict:
@@ -784,7 +813,8 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
     # Lo mismo que /api/stream, por pedidos: el visor lo usa si el SSE no conecta (por ejemplo, por un túnel que no
     # deja pasar Server-Sent Events).
     @app.get("/api/events")
-    def events_after(after: int = 0, limit: int = 200) -> list[dict]:
+    def events_after(response: Response, after: int = 0, limit: int = 200) -> list[dict]:
+        response.headers["x-casebook-template"] = current_template()  # sin SSE, el aviso de plantilla va acá
         return store.events(after=after, limit=max(1, min(limit, 500)))
 
     @app.get("/api/stream")
@@ -808,9 +838,14 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
             # el SSE por abierto y nunca llega nada. Sin este «hello», el visor pasa a pedir /api/events.
             yield "event: hello\ndata: {}\n\n"
             from_remote = request.scope.get("casebook_remote", False)
+            template_rev = app.state.template_rev
             while not app.state.stopping and not await request.is_disconnected():
                 if from_remote and not remote.active:
                     break  # se apagó el remoto: la pestaña remota se queda sin acceso
+                if app.state.template_rev != template_rev:
+                    # Sin id: no mueve el cursor de eventos.
+                    template_rev = app.state.template_rev
+                    yield f"event: template\ndata: {json.dumps({'template': current_template()})}\n\n"
                 batch = store.events(after=cursor, limit=200)
                 for event in batch:
                     cursor = event["id"]

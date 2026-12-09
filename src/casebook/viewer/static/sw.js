@@ -3,13 +3,15 @@
 // al instante, para mostrar «casebook está apagado». Los datos (/api/...) nunca se guardan: siempre van al servidor.
 // Se sirve en /sw.js para que su alcance sea todo el sitio. Solo se registra fuera de la máquina local (pwa.js).
 
-const CACHE = "casebook-shell";
+// El servidor (viewer/templates.py) pone la versión y los archivos de las plantillas: la versión cambia si cambia
+// cualquier archivo de la copia, así el navegador instala un worker nuevo y el activate borra la copia anterior.
+const VERSION = "__VERSION__";
+const CACHE = `casebook-shell-${VERSION}`;
 const SHELL = [
   "/",
   "/manifest.webmanifest",
   "/static/base.css",
-  "/static/templates/consola/palettes.css",
-  "/static/templates/consola/layout.css",
+  "__TEMPLATE_FILES__",
   "/static/pwa.js",
   "/static/core/api.js",
   "/static/core/prefs.js",

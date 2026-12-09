@@ -15,16 +15,37 @@
   <meta name="apple-mobile-web-app-title" content="casebook">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="/static/base.css">
-  <link rel="stylesheet" href="/static/templates/consola/palettes.css">
-  <link rel="stylesheet" href="/static/templates/consola/layout.css">
+  <script id="templates" type="application/json">__CASEBOOK_BOOT__</script>
   <script>
-    // El modo efectivo antes del primer pintado (app.js lo mantiene al día): el elegido en Ajustes o, con «Sistema»,
-    // el del sistema operativo. Sin elección, oscuro.
+    // Antes del primer pintado: la plantilla y el modo efectivo, con sus estilos (document.write: bloquean el pintado
+    // como un <link> normal) y el color de la barra del sistema. La plantilla es la de config.toml (la pone el servidor
+    // en el JSON de arriba) o ?template= en esta pestaña; en el celular, Consola si la elegida no tiene versión mobile.
+    // El modo es el elegido en Ajustes o, con «Sistema», el del sistema operativo; sin elección, oscuro.
     (function () {
-      var theme = "dark";
-      try { theme = localStorage.getItem("casebook-theme") || "dark"; } catch (e) {}
-      if (theme !== "light" && theme !== "dark") theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-      document.documentElement.dataset.theme = theme;
+      var CONSOLA = { id: "consola", mobile: true, themeColor: { dark: "#0a0a0b", light: "#f6f6f7" },
+        css: ["/static/templates/consola/palettes.css", "/static/templates/consola/layout.css"] };
+      var boot = { template: "consola", templates: [] };
+      try { boot = JSON.parse(document.getElementById("templates").textContent); } catch (e) {}
+      if (!boot.templates || !boot.templates.length) boot.templates = [CONSOLA];
+      var byId = {};
+      boot.templates.forEach(function (t) { byId[t.id] = t; });
+      var asked = new URLSearchParams(location.search).get("template");
+      var id = asked && byId[asked] ? asked : boot.template;
+      if (!byId[id] || (matchMedia("(max-width: 760px)").matches && !byId[id].mobile)) id = byId.consola ? "consola" : boot.templates[0].id;
+      var template = byId[id];
+
+      var stored = "dark";
+      try { stored = localStorage.getItem("casebook-theme") || "dark"; } catch (e) {}
+      var forced = stored === "light" || stored === "dark";
+      var root = document.documentElement;
+      root.dataset.theme = forced ? stored : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      root.dataset.template = id;
+      document.querySelectorAll('meta[name="theme-color"]').forEach(function (meta) {
+        meta.content = template.themeColor[forced ? stored : /dark/.test(meta.media) ? "dark" : "light"];
+      });
+      template.css.forEach(function (href) {
+        document.write('<link rel="stylesheet" data-template-css href="' + href.replace(/"/g, "") + '">');
+      });
     })();
   </script>
 </head>
