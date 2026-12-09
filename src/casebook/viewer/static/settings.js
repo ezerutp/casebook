@@ -670,7 +670,67 @@ function createSettingsView(slot) {
 
   // --- apariencia ---------------------------------------------------------------------------------------
 
+  // La plantilla: se guarda en config.toml (la misma en este visor, la app del celular y los demás dispositivos) y
+  // se monta al instante, aquí y en los otros visores abiertos (core/templates.js).
+  function templatePicker(el) {
+    const row = document.createElement("div");
+    row.className = "field template-field";
+    row.innerHTML = `<div class="field-label"><div class="field-name">Plantilla</div><p class="field-help">Cómo se dispone el visor. Se guarda en config.toml: es la misma en este visor, en la app del celular y en los demás dispositivos.</p></div>
+      <div class="field-control"><div class="template-cards" role="radiogroup" aria-label="Plantilla" data-cap="template-picker"></div><p class="template-note" aria-live="polite"></p></div>`;
+    const cards = $(".template-cards", row);
+    const note = $(".template-note", row);
+    let data = null;
+
+    function paint(error = "") {
+      const t = casebook.templates;
+      cards.replaceChildren(...data.templates.map((tpl) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "template-card";
+        b.dataset.template = tpl.id;
+        b.setAttribute("role", "radio");
+        b.setAttribute("aria-checked", String(tpl.id === t.chosen));
+        b.innerHTML = `<span class="template-preview" aria-hidden="true"></span><span class="template-name"></span><span class="template-desc"></span>`;
+        const preview = $(".template-preview", b);
+        if (tpl.preview) preview.style.backgroundImage = `url("${tpl.preview}")`;
+        else preview.style.background = `linear-gradient(135deg, ${tpl.themeColor.dark} 50%, ${tpl.themeColor.light} 50%)`;
+        $(".template-name", b).textContent = tpl.name;
+        $(".template-desc", b).textContent = tpl.description;
+        b.addEventListener("click", () => choose(tpl.id, b));
+        return b;
+      }));
+      const chosen = data.templates.find((x) => x.id === t.chosen);
+      const lines = [];
+      if (error) lines.push(error);
+      if (data.chosen && !data.templates.some((x) => x.id === data.chosen)) lines.push(`La plantilla «${data.chosen}» ya no está en esta versión: se usa ${data.templates[0]?.name || "Consola"}.`);
+      if (chosen && !chosen.mobile) lines.push("En el celular se usa Consola.");
+      if (t.asked) lines.push(`Esta pestaña usa ?template=${t.asked}: el cambio se ve en los demás visores.`);
+      note.textContent = lines.join(" ");
+      note.classList.toggle("bad", !!error);
+    }
+
+    async function choose(id, button) {
+      if (id === casebook.templates.chosen) return;
+      cards.querySelectorAll("button").forEach((b) => (b.disabled = true));
+      const r = await api.action("/api/settings", { values: { "viewer.template": id } }, "PUT");
+      if (!r.ok) {
+        paint(await errorText(r));
+        return;
+      }
+      data.chosen = id;
+      paint();
+      await casebook.templates.chosenChanged(id); // puede desmontar esta misma vista: va último
+    }
+
+    api.fetch("/api/templates").then((r) => r.json()).then((fresh) => {
+      data = fresh;
+      paint();
+    }, () => (note.textContent = "No pude leer las plantillas."));
+    el.append(row);
+  }
+
   function appearance(el) {
+    templatePicker(el);
     const row = document.createElement("div");
     row.className = "field";
     row.innerHTML = `<div class="field-label"><div class="field-name">Tema</div><p class="field-help">Por defecto, oscuro. “Sistema” sigue al modo claro u oscuro del sistema operativo.</p></div>

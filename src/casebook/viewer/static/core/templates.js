@@ -68,6 +68,7 @@ const templates = (() => {
   const asked = new URLSearchParams(location.search).get("template");
   let chosen = boot.template;
   let current = null; // {id, def}
+  let mounted = null; // el id cuando su mount() terminó
   let switching = Promise.resolve();
 
   const info = (id) => boot.templates.find((t) => t.id === id);
@@ -132,6 +133,7 @@ const templates = (() => {
     await load(id);
     const keep = new Set(await addCss(id));
     const root = document.getElementById("app");
+    mounted = null;
     if (current) {
       current.def.unmount?.();
       lifetime.end();
@@ -142,6 +144,7 @@ const templates = (() => {
     current = { id, def: registry.get(id) };
     prefs.applyTheme(); // el color de la barra del sistema es el de la plantilla
     await current.def.mount(root, ctx);
+    mounted = id;
     store.touch("template");
   }
 
@@ -204,6 +207,10 @@ const templates = (() => {
     themeColor,
     get current() {
       return current?.id || null;
+    },
+    // La plantilla ya montada (su mount() terminó); null mientras cambia.
+    get mounted() {
+      return mounted;
     },
     get chosen() {
       return chosen;

@@ -49,10 +49,9 @@ def chromium():
     pw.stop()
 
 
-@pytest.fixture
-def viewer(tmp_path, monkeypatch):
-    """El visor con la sesión de fixtures, horas fijas, OpenSearch falso (los conteos dan 7, 9, 11…) y un
-    config.toml temporal que Ajustes puede escribir."""
+def make_viewer(tmp_path, monkeypatch):
+    """El visor con la sesión de fixtures, horas fijas, OpenSearch falso (los conteos dan 9, 11, 13…) y un
+    config.toml temporal que Ajustes puede escribir. Generador: lo usan los fixtures `viewer`."""
     monkeypatch.setattr(store_module, "now", Clock())
     monkeypatch.setattr(doctor, "run", lambda cfg, heal=True: list(HEALTH))
     counts = iter(range(9, 1000, 2))
@@ -79,6 +78,11 @@ def viewer(tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def viewer(tmp_path, monkeypatch):
+    yield from make_viewer(tmp_path, monkeypatch)
+
+
+@pytest.fixture
 def open_page(chromium, viewer):
     """open_page(path, viewport=..., guide=False, theme=None) -> página ya cargada, con la hora fija."""
     contexts = []
@@ -102,7 +106,7 @@ def open_page(chromium, viewer):
         if before:
             before(page)
         page.goto(viewer.url + path)
-        page.wait_for_function("(document.querySelector('#version')?.textContent || '') !== ''")
+        page.wait_for_function("typeof casebook !== 'undefined' && casebook.templates.mounted")
         return page
 
     yield go

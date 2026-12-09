@@ -831,3 +831,19 @@ button.ghost:hover { color: var(--text); background: var(--code-bg); }
 .down p { margin: 0; color: var(--muted); line-height: 1.5; text-wrap: pretty; }
 .down button { margin-top: 8px; min-height: 44px; padding: 0 20px; }
 .down .down-hint { font-size: 12px; min-height: 1.5em; }
+
+/* --- Ajustes → Apariencia: elegir la plantilla -------------------------------------------------------------- */
+.template-field { flex-direction: column; align-items: stretch; }
+.template-field .field-control { flex-direction: column; align-items: stretch; gap: 8px; }
+.template-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+.template-card {
+  display: grid; gap: 6px; align-content: start; padding: 8px; text-align: left;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text);
+}
+.template-card[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.template-card:disabled { opacity: 0.6; }
+.template-preview { display: block; aspect-ratio: 16 / 10; border-radius: 5px; background-size: cover; background-position: top left; border: 1px solid var(--border); }
+.template-name { font-weight: 600; }
+.template-desc { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.template-note { margin: 0; color: var(--muted); font-size: 12px; }
+.template-note.bad { color: var(--fail); }
