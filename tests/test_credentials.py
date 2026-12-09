@@ -135,3 +135,46 @@ def test_session_lock_is_exclusive_between_holders():
         with credentials.session_lock(system):
             with credentials.session_lock(system, timeout_s=0.3):
                 pass
+
+
+def test_response_cookies_keep_domain_cookies_that_httpx_drops_on_the_tunnel():
+    """Por el túnel el pedido va a 127.0.0.1: el jar de httpx descarta las cookies con Domain, las de la renovación."""
+    import httpx
+
+    def handler(request):
+        return httpx.Response(200, headers=[
+            ("set-cookie", "security_authentication=s2; Path=/; Secure; HttpOnly"),
+            ("set-cookie", "ID-TOKEN=i2; Domain=vpc-acme-prod.example.com; Path=/; Secure"),
+            ("set-cookie", "REFRESH-TOKEN=r2; Domain=.example.com; Path=/; Secure"),
+            ("set-cookie", "STATE-TOKEN=; Max-Age=0; Path=/"),
+        ])
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        resp = client.get("https://127.0.0.1:9200/_dashboards/x", headers={"host": "vpc-acme-prod.example.com"})
+    assert [c.name for c in resp.cookies.jar] == ["security_authentication"]  # lo que veía casebook antes
+    assert credentials.response_cookies(resp) == {"security_authentication": "s2", "ID-TOKEN": "i2", "REFRESH-TOKEN": "r2"}
+
+
+def test_rejection_reason_reads_the_error_page():
+    import httpx
+
+    page = ("<html><head><style>p{}</style></head><body><h1>Sorry!</h1><p>Something went wrong.</p><p>"
+            "com.amazonaws.services.cognitoidp.model.NotAuthorizedException: Refresh Token has been revoked "
+            "(Service: AWSCognitoIdentityProvider; Status Code: 400)</p></body></html>")
+    reason = credentials.rejection_reason(httpx.Response(403, html=page))
+    assert reason.startswith("com.amazonaws.services.cognitoidp.model.NotAuthorizedException: Refresh Token has been revoked")
+    assert credentials.rejection_reason(httpx.Response(403, html="<html><body>403 Forbidden</body></html>")) == "403 Forbidden"
+
+
+def test_rejections_are_logged_without_cookie_values(tmp_path):
+    import time
+
+    import httpx
+
+    from casebook import config
+
+    system = _os_system()
+    cookie = f"ID-TOKEN={_jwt(time.time() - 60)}; REFRESH-TOKEN=secreto"
+    credentials.log_rejection(system, cookie, httpx.Response(403, html="<p>NotAuthorizedException: revoked</p>"))
+    text = (config.DATA_DIR / "session-rotations.log").read_text()
+    assert "sesión rechazada (HTTP 403)" in text and "NotAuthorizedException: revoked" in text and "secreto" not in text

@@ -66,7 +66,7 @@ def merge(checks: list[Check], name: str = "") -> Check:
 
 
 def set_cookies(resp: httpx.Response) -> dict[str, str]:
-    return {c.name: c.value for c in resp.cookies.jar}
+    return credentials.response_cookies(resp)
 
 
 def session_status(resp: httpx.Response) -> tuple[str, str]:
@@ -126,6 +126,7 @@ def check_opensearch(cfg: Config, env: str, heal: bool = True) -> list[Check]:
         return checks
     status, detail = session_status(resp)
     if status != OK:
+        credentials.log_rejection(system, cookie, resp)
         detail += f". Corre `casebook login {system.id}` (abre una ventana de Chrome aparte)"
     checks.append(Check(name, status, detail))
     return checks

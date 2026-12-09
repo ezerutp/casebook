@@ -80,6 +80,7 @@ class OpenSearchClient:
             finally:
                 lock.__exit__(None, None, None)
         if _session_rejected(resp):
+            credentials.log_rejection(self.system, cookie, resp)
             raise SessionExpired(
                 f"la sesión de OpenSearch {self.env} venció o fue revocada (HTTP {resp.status_code}). Corre "
                 f"`casebook login {self.system.id}`: abre una ventana de Chrome aparte, con una sesión solo de casebook"

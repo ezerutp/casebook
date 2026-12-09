@@ -356,3 +356,25 @@ def test_renewing_request_takes_the_lock_and_uses_the_latest_cookie(monkeypatch)
     anyio.run(backend.OpenSearchClient(acme(), "prod").request, "GET", "_cat/indices")
     assert sent == [renewed]  # nunca el REFRESH-TOKEN r1, que el otro ya gastó
     assert events == ["lock", "saved", "unlock"]
+
+
+def test_renewal_with_domain_cookies_through_the_tunnel_is_saved(monkeypatch):
+    """La renovación llega con Domain=<dominio> por el túnel: igual se guarda en el keyring."""
+    import httpx
+
+    store = {"value": "ID-TOKEN=viejo; REFRESH-TOKEN=r1; security_authentication=s1"}
+    monkeypatch.setattr(backend.credentials, "get_cookie", lambda system: store["value"])
+    monkeypatch.setattr(backend.credentials.keyring, "set_password", lambda svc, name, value: store.__setitem__("value", value))
+    domain = acme().opensearch["prod"].domain
+
+    def handler(request):
+        return httpx.Response(200, json={}, headers=[
+            ("set-cookie", f"ID-TOKEN=nuevo; Domain={domain}; Path=/; Secure"),
+            ("set-cookie", f"REFRESH-TOKEN=r2; Domain={domain}; Path=/; Secure"),
+        ])
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(backend.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler)))
+    anyio.run(backend.OpenSearchClient(acme(), "prod").request, "GET", "_cat/indices")
+    saved = backend.credentials.parse_cookie(store["value"])
+    assert saved["ID-TOKEN"] == "nuevo" and saved["REFRESH-TOKEN"] == "r2"

@@ -46,7 +46,7 @@ def validate_os(cfg: Config, env: str, cookie: str) -> Validation:
     except httpx.HTTPError as exc:
         return Validation(False, f"no pude probarla: el túnel no respondió ({exc})", retry=False)
     if resp.status_code == 200:
-        return Validation(True, "Dashboards la acepta", cookie=credentials.merge_cookie(cookie, dict(resp.cookies)))
+        return Validation(True, "Dashboards la acepta", cookie=credentials.merge_cookie(cookie, credentials.response_cookies(resp)))
     hint = f" Faltan: {', '.join(missing)}." if missing else ""
     return Validation(
         False,

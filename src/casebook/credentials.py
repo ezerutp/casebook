@@ -13,6 +13,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import shlex
 import time
 from collections.abc import Iterator
@@ -77,6 +78,22 @@ def parse_cookie(cookie: str) -> dict[str, str]:
 def merge_cookie(cookie: str, updates: dict[str, str]) -> str:
     merged = {**parse_cookie(cookie), **updates}
     return "; ".join(f"{name}={value}" for name, value in merged.items())
+
+
+def response_cookies(resp) -> dict[str, str]:
+    """Las cookies que pone una respuesta, leídas de sus Set-Cookie. No del cookie jar de httpx: los pedidos van al
+    túnel (127.0.0.1) con el dominio real en Host, y el jar descarta las cookies con `Domain=<dominio>`, justo las
+    que trae una renovación (ID-TOKEN, ACCESS-TOKEN, REFRESH-TOKEN). Las que la respuesta borra no se cuentan."""
+    out: dict[str, str] = {}
+    for header in resp.headers.get_list("set-cookie"):
+        pair, _, attributes = header.partition(";")
+        name, sep, value = pair.partition("=")
+        name, value = name.strip(), value.strip().strip('"')
+        attrs = attributes.lower().replace(" ", "")
+        if not sep or not name or not value or "max-age=0" in attrs or "expires=thu,01jan1970" in attrs:
+            continue
+        out[name] = value
+    return out
 
 
 def refresh_from_response(system: System, cookie: str, set_cookies: dict[str, str]) -> str:
@@ -148,20 +165,42 @@ def session_lock(system: System, timeout_s: float = 90) -> Iterator[None]:
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def _log_rotation(system: System, set_cookies: dict[str, str]) -> None:
-    """Deja constancia de cada renovación de tokens (qué cookies y hasta cuándo), nunca de sus valores."""
-    renewed = [name for name in TOKEN_COOKIES if name in set_cookies]
-    if not renewed:
-        return
-    exp = jwt_exp(set_cookies.get("ID-TOKEN"))
-    until = time.strftime("%Y-%m-%d %H:%M", time.localtime(exp)) if exp else "?"
-    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {system.id} pid={os.getpid()} renovó {','.join(renewed)}; ID-TOKEN hasta {until}\n"
+def _when(epoch: float | None) -> str:
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(epoch)) if epoch else "?"
+
+
+def _session_log(system: System, text: str) -> None:
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {system.id} pid={os.getpid()} {text}\n"
     try:
         config.DATA_DIR.mkdir(parents=True, exist_ok=True)
         with open(config.DATA_DIR / "session-rotations.log", "a") as handle:
             handle.write(line)
     except OSError:
         pass
+
+
+def _log_rotation(system: System, set_cookies: dict[str, str]) -> None:
+    """Deja constancia de cada renovación de tokens (qué cookies y hasta cuándo), nunca de sus valores."""
+    renewed = [name for name in TOKEN_COOKIES if name in set_cookies]
+    if renewed:
+        _session_log(system, f"renovó {','.join(renewed)}; ID-TOKEN hasta {_when(jwt_exp(set_cookies.get('ID-TOKEN')))}")
+
+
+def rejection_reason(resp) -> str:
+    """El motivo legible de una sesión rechazada: el texto de la página de error (sin etiquetas), recortado."""
+    if resp.is_redirect:
+        return "redirige al login"
+    text = re.sub(r"<(script|style)\b.*?</\1>", " ", resp.text, flags=re.S | re.I)
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text)).strip()
+    match = re.search(r"[\w.]*(?:Exception|Error)\b:?[^.]*", text)
+    return (match.group(0) if match else text)[:300]
+
+
+def log_rejection(system: System, cookie: str, resp) -> None:
+    """Cuando el servidor rechaza la sesión: hasta cuándo valía el ID-TOKEN enviado y el motivo que da la página de
+    error (por ejemplo «Refresh Token has been revoked»). Sin valores de cookies."""
+    _session_log(system, f"sesión rechazada (HTTP {resp.status_code}); el ID-TOKEN enviado vencía "
+                         f"{_when(id_token_exp(cookie))}; motivo: {rejection_reason(resp) or 'sin detalle'}")
 
 
 def cookie_names(cookie: str) -> list[str]:
