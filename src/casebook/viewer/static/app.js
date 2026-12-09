@@ -184,57 +184,6 @@ function focusCard(key) {
 // Los query_id que Claude cita en una nota se muestran como una pill (servicio, tool y hash corto) que abre la
 // tarjeta en un modal, sin mover el scroll de la nota. Solo se enlazan los de consultas de esta sesión, que ya
 // están en el timeline porque la nota llega después de la consulta. Se come la "q " que Claude pone delante.
-// Un error de la vigilancia de Slack: título corto, qué hacer y el detalle técnico plegado. Acepta el formato viejo
-// (un texto) para estados y eventos guardados antes. `retry` agrega el botón «Reintentar».
-function slackErrorInfo(err) {
-  if (!err) return null;
-  if (typeof err === "string") return { code: "other", title: "No se pudo leer Slack", hint: "", detail: err, count: 1 };
-  return { count: 1, hint: "", detail: "", ...err };
-}
-
-function renderSlackError(err, { retry } = {}) {
-  const e = slackErrorInfo(err);
-  const box = document.createElement("div");
-  box.className = "slack-alert";
-  box.setAttribute("role", "alert");
-  box.dataset.key = `${e.code}|${e.at}|${e.count}`;
-  box.innerHTML = `<div class="slack-alert-head"><span class="slack-alert-icon" aria-hidden="true">${ICONS.warn}</span>
-    <strong></strong><span class="slack-alert-count"></span></div>`;
-  $("strong", box).textContent = e.title;
-  const count = $(".slack-alert-count", box);
-  count.textContent = e.count > 1 ? `×${e.count}` : "";
-  count.dataset.tip = e.count > 1 ? `Pasó ${e.count} veces seguidas` : "";
-  if (e.hint) {
-    const hint = document.createElement("p");
-    hint.className = "slack-alert-hint";
-    hint.textContent = e.hint;
-    box.append(hint);
-  }
-  if (e.detail) {
-    const details = document.createElement("details");
-    details.innerHTML = "<summary>Ver detalle</summary><pre></pre>";
-    $("pre", details).textContent = e.detail;
-    box.append(details);
-  }
-  if (retry || e.at) {
-    const actions = document.createElement("div");
-    actions.className = "slack-alert-actions";
-    if (e.at) actions.append(Object.assign(document.createElement("span"), { textContent: relTime(e.at * 1000) }));
-    if (retry) {
-      const b = document.createElement("button");
-      b.className = "ghost";
-      b.innerHTML = `<span class="btn-icon" aria-hidden="true">${ICONS.refresh}</span><span>Reintentar</span>`;
-      b.addEventListener("click", () => retry(b));
-      actions.append(b);
-    }
-    box.append(actions);
-  }
-  return box;
-}
-
-// Lo que deja la vigilancia de Slack. El mensaje del canal (y una repregunta) es la entrada del caso y va en el
-// filtro Slack; el análisis es la conclusión, como una nota de Claude, y va en Notas; un análisis que falló o quedó
-// sin hacer por el tope sigue en Slack.
 // --- análisis automático en curso -------------------------------------------------------------------------
 // El motor deja en la sesión el avance de cada análisis (slack.progress: start, cada paso y end). Aquí se arma una
 // tarjeta que lo muestra en vivo: qué está haciendo ahora, el recorrido de pasos y el tiempo; al terminar se pliega.
@@ -377,131 +326,6 @@ const runCard = (() => {
   };
 })();
 
-const SLACK_TITLES = { analysis: "Conclusión del análisis de Slack", skipped: "Sin analizar", error: "El análisis automático falló" };
-
-function slackCard(ev, p) {
-  const node = (tag, cls, text) => {
-    const n = document.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
-  const analysis = p.kind === "analysis";
-  const el = node("li", `card ${analysis ? "note" : "slack"} slack-${p.kind}`);
-  el.dataset.key = `e${ev.id}`;
-  el.dataset.kind = analysis ? "note" : "slack";
-  if (p.kind === "error") el.dataset.error = "1";
-  el.innerHTML = `<div class="card-head"><span class="svc-icon" aria-hidden="true">${analysis ? ICONS.note : ICONS.slack}</span>
-    <span class="purpose"></span><time></time></div>`;
-  $("time", el).textContent = timeFmt.format(new Date(ev.ts));
-  const purpose = $(".purpose", el);
-  const body = node("div", "slack-body");
-  el.append(body);
-
-  if (p.kind === "message") {
-    const grouped = (p.covers?.length || 0) > 1;
-    purpose.textContent = grouped ? `Respuestas nuevas en el hilo (${p.covers.length})`
-      : `${p.follow_up ? "Repregunta" : "Mensaje"} de ${p.author} en Slack`;
-    body.append(node("blockquote", "slack-quote", p.text));
-    if (p.files?.length) {
-      const files = node("div", "slack-files");
-      p.files.forEach((f) => {
-        const chip = node("span", "slack-file", f.name || f.id);
-        chip.dataset.tip = [f.id, f.mimetype].filter(Boolean).join(" · ");
-        files.append(chip);
-      });
-      body.append(files);
-    }
-    return el;
-  }
-  if (p.error) {
-    purpose.textContent = SLACK_TITLES[p.kind] || "Slack";
-    body.append(renderSlackError(p.error));
-    return el;
-  }
-  if (p.kind !== "analysis" || !p.result) {
-    purpose.textContent = SLACK_TITLES[p.kind] || "Slack";
-    body.append(node("p", "note-text", p.text));
-    return el;
-  }
-  const r = p.result;
-  purpose.textContent = SLACK_TITLES.analysis;
-  const escalation = !!p.escalation;
-  const badge = node("span", `slack-outcome outcome-${p.outcome}${escalation ? " escalation" : ""}`, p.outcome_label || p.outcome);
-  purpose.after(badge);
-  if (r.category) body.append(node("p", "slack-category", r.category));
-  if (r.summary) body.append(node("p", "slack-summary", r.summary));
-  const field = (label, text) => {
-    if (!text) return;
-    const row = node("p", "slack-field");
-    row.append(node("strong", null, `${label}: `), text);
-    body.append(row);
-  };
-  field("Hipótesis", r.hypothesis);
-  field("Confianza", { high: "alta", medium: "media", low: "baja" }[r.confidence] || r.confidence);
-  field("Falta", r.missing_data);
-  const list = (label, items, cls) => {
-    if (!items?.length) return null;
-    body.append(node("p", "slack-label", label));
-    const ul = node("ul", cls);
-    body.append(ul);
-    return ul;
-  };
-  const evidence = list("Evidencia", r.evidence, "slack-steps");
-  r.evidence?.forEach((e) => {
-    const li = node("li");
-    linkQueryIds(li, e?.query_id ? `${e.finding} (q ${e.query_id})` : String(e?.finding || ""));
-    if (e?.ref) li.append(" ", node("code", "slack-ref", e.ref));
-    evidence.append(li);
-  });
-  const discarded = list("Descartado", r.discarded, "slack-steps");
-  r.discarded?.forEach((d) => discarded.append(node("li", null, d)));
-  const similar = list("Cards similares", r.similar_cards, "slack-steps");
-  r.similar_cards?.forEach((c) => similar.append(node("li", null, c)));
-  if (r.steps?.length) {
-    body.append(node("p", "slack-label", "Pasos"));
-    const ol = node("ol", "slack-steps");
-    r.steps.forEach((s) => ol.append(node("li", null, s)));
-    body.append(ol);
-  }
-  // Los análisis guardados con una versión anterior traían la card en un campo «<algo>_card».
-  const card = r.card || Object.entries(r).find(([k, v]) => k.endsWith("_card") && typeof v === "string")?.[1];
-  if (card) {
-    body.append(node("p", "slack-label", p.card_label || "Card"));
-    body.append(node("p", "slack-card", card));
-  }
-  if (r.attachments_reviewed?.length) {
-    body.append(node("p", "slack-label", `Adjuntos revisados (${r.attachments_reviewed.length})`));
-    const ul = node("ul", "slack-attachments");
-    r.attachments_reviewed.forEach((a) => {
-      const li = node("li");
-      li.append(node("code", null, a.file_id), ` ${a.description}`);
-      ul.append(li);
-    });
-    body.append(ul);
-  }
-  if (r.attachments_missing?.length) {
-    body.append(node("p", "slack-warning", `El análisis no dice haber revisado ${r.attachments_missing.length === 1
-      ? "un adjunto" : `${r.attachments_missing.length} adjuntos`} del mensaje (${r.attachments_missing.join(", ")}): `
-      + "tómalo con cuidado o reintenta."));
-  }
-  if (r.suggested_reply) {
-    const reply = node("div", "slack-reply");
-    const head = node("div", "slack-reply-head");
-    head.append(node("span", "slack-label", "Respuesta sugerida"));
-    const copy = node("button", "ghost");
-    copy.innerHTML = `<span class="btn-icon" aria-hidden="true">${ICONS.copy}</span><span>Copiar</span>`;
-    copy.addEventListener("click", async () => {
-      await navigator.clipboard.writeText(r.suggested_reply);
-      flash(copy, "Copiado");
-    });
-    head.append(copy);
-    reply.append(head, node("pre", null, r.suggested_reply));
-    body.append(reply);
-  }
-  return el;
-}
-
 function linkQueryIds(el, text) {
   const parts = [];
   let last = 0;
@@ -562,29 +386,6 @@ $(".modal-goto", cardModal).addEventListener("click", () => {
   closeCardModal();
   focusCard(cardModal.dataset.key);
 });
-
-const draftHistory = $("#draft-history-modal");
-function renderDraftHistory(draft) {
-  $("#draft-history-title").textContent = `Versiones del borrador · ${draft.card}`;
-  $(".modal-body", draftHistory).replaceChildren(...draft.versions.toReversed().map((ev, index) => {
-    const section = document.createElement("section");
-    section.className = "draft-version";
-    const heading = document.createElement("h3");
-    heading.textContent = `Versión ${draft.versions.length - index}${index === 0 ? " · Actual" : ""} · ${new Date(ev.ts).toLocaleString()}`;
-    const text = document.createElement("p");
-    text.className = "note-text";
-    text.textContent = ev.payload.text;
-    section.append(heading, text);
-    return section;
-  }));
-}
-function openDraftHistory(draft) {
-  draftHistory.dataset.card = draft.card;
-  renderDraftHistory(draft);
-  draftHistory.showModal();
-}
-$(".modal-close", draftHistory).addEventListener("click", () => draftHistory.close());
-draftHistory.addEventListener("click", (e) => e.target === draftHistory && draftHistory.close());
 
 // Las acciones que cambian algo llevan un header propio (el servidor rechaza las que no lo traen).
 function action(url, body) {
@@ -1051,12 +852,6 @@ document.querySelectorAll("#conclusion .conc-copy").forEach((button) =>
   button.addEventListener("click", (e) => $("#conclusion").conclusion && copyDraft(e.currentTarget, $("#conclusion").conclusion))
 );
 
-// El borrador está en markdown: Jira y Slack lo necesitan con formato (HTML) para no mostrar los ** literales.
-async function copyDraft(button, text) {
-  await (button.dataset.target === "slack" ? richCopy.forSlack(text) : richCopy.forJira(text));
-  flash(button, "Copiado");
-}
-
 document.querySelectorAll("#sum-draft .copy-draft").forEach((button) =>
   button.addEventListener("click", (e) => state.session.draft && copyDraft(e.currentTarget, state.session.draft.text))
 );
@@ -1125,7 +920,7 @@ function renderEvent(ev, live) {
       if (runCard.current()) touched.add(runCard.current());
       break;
     case "slack":
-      add(slackCard(ev, p));
+      add(slackCard(ev, p, { linkQueries: linkQueryIds }));
       break;
     case "health": {
       const el = document.createElement("li");
@@ -1208,7 +1003,7 @@ function renderEvent(ev, live) {
       break;
     }
     case "query.progress":
-      if (card) addProgress(card, ev.ts, p.message);
+      if (card) addProgress(card.el, ev.ts, p.message);
       break;
     case "query.approval_requested":
       if (!card) break;
@@ -1221,7 +1016,7 @@ function renderEvent(ev, live) {
       hideApproval(card);
       const approved = ev.type === "query.approved";
       setStatus(card.el, "running", approved ? "corriendo" : "rechazando…");
-      addProgress(card, ev.ts, approved ? "aprobada en el visor" : "rechazada en el visor");
+      addProgress(card.el, ev.ts, approved ? "aprobada en el visor" : "rechazada en el visor");
       break;
     }
     case "query.rejected": {
@@ -1343,48 +1138,17 @@ function paintPin(card) {
   $("span:last-child", btn).textContent = pinned ? "Fijada" : "Fijar";
 }
 
-function deltaText(rows, base) {
-  if (rows == null || base == null) return "";
-  const d = rows - base;
-  return d === 0 ? "=" : d > 0 ? `+${d}` : `−${-d}`;
-}
-
-// «Ejecuciones» en la original y en cada repetición: quién, cuándo, cuántas filas y la diferencia con la primera.
+// «Ejecuciones» en la original y en cada repetición (ui/runs.js).
 function renderRuns(root) {
   const s = state.session;
-  const base = s.queries.get(root);
   const ids = [root, ...(s.runs.get(root) || [])].filter((id) => state.cards.has(id) && s.queries.has(id));
-  if (!base || ids.length < 2) return;
+  if (!s.queries.get(root) || ids.length < 2) return;
   for (const owner of ids) {
-    const box = $(".runs", state.cards.get(owner).el);
-    box.hidden = false;
-    const label = document.createElement("span");
-    label.className = "runs-label";
-    label.textContent = "Ejecuciones";
-    box.replaceChildren(label, ...ids.map((id, i) => {
-      const c = s.queries.get(id);
-      const chip = document.createElement("button");
-      chip.className = `run-chip ${c.status}`;
-      chip.setAttribute("aria-current", String(id === owner));
-      const who = c.origin === "manual" ? "tú" : "agente";
-      const result = c.status === "running" ? "corriendo" : c.status === "failed" ? "error" : `${c.rows} filas`;
-      const delta = i && c.status === "ok" && base.status === "ok" ? deltaText(c.rows, base.rows) : "";
-      chip.innerHTML = `<b></b><span class="run-meta"></span>${delta ? '<span class="run-delta"></span>' : ""}`;
-      chip.children[0].textContent = String(i + 1);
-      chip.children[1].textContent = `${who} · ${hourFmt.format(new Date(c.ts))} · ${result}`;
-      if (delta) {
-        chip.children[2].textContent = delta;
-        chip.children[2].dataset.sign = delta === "=" ? "0" : delta[0] === "+" ? "up" : "down";
-      }
-      chip.dataset.tip = id === owner ? "Esta ejecución" : "Ir a esta ejecución";
-      chip.addEventListener("click", () => id !== owner && focusCard(id));
-      return chip;
-    }));
+    runsView.chips($(".runs", state.cards.get(owner).el), { ids, owner, query: (id) => s.queries.get(id), pick: focusCard });
   }
 }
 
-// Contra la consulta de origen (repetida o editada): qué filas son nuevas y cuáles ya no están. La clave de fila
-// es _id (OpenSearch), id (MySQL) o @ptr (CloudWatch) si están en las dos; si no, la fila entera.
+// Contra la consulta de origen (repetida o editada): ui/runs.js.
 function compareWithParent(qid) {
   const s = state.session;
   const q = s.queries.get(qid);
@@ -1392,56 +1156,7 @@ function compareWithParent(qid) {
   if (!q?.result || !q.parent || !card) return;
   const parent = s.queries.get(q.parent);
   if (!parent?.result) return;
-  const box = $(".run-diff", card.el);
-  const a = parent.result, b = q.result;
-  const short = `#${q.parent.slice(0, 6)}`;
-  box.hidden = false;
-  // Un solo número (un conteo): «7 → 9».
-  if (a.rows.length === 1 && b.rows.length === 1 && a.columns.length === 1 && b.columns.length === 1 &&
-      isNumeric(a.rows[0][0]) && isNumeric(b.rows[0][0])) {
-    const d = Number(b.rows[0][0]) - Number(a.rows[0][0]);
-    box.innerHTML = `<span class="diff-title"></span>`;
-    box.firstChild.textContent = d ? `${a.rows[0][0]} → ${b.rows[0][0]} (${d > 0 ? "+" : "−"}${Math.abs(d)}) respecto de ${short}`
-      : `Mismo valor que ${short}: ${b.rows[0][0]}`;
-    box.dataset.changed = d ? "1" : "0";
-    return;
-  }
-  const keyCol = ["_id", "id", "@ptr"].find((k) => a.columns.includes(k) && b.columns.includes(k));
-  const keyOf = (data) => {
-    const i = keyCol ? data.columns.indexOf(keyCol) : -1;
-    return (r) => (i >= 0 ? String(r[i]) : JSON.stringify(r));
-  };
-  const ka = keyOf(a), kb = keyOf(b);
-  const before = new Map(a.rows.map((r) => [ka(r), r]));
-  const after = new Map(b.rows.map((r) => [kb(r), r]));
-  const added = b.rows.filter((r) => !before.has(kb(r)));
-  const removed = a.rows.filter((r) => !after.has(ka(r)));
-  const same = b.rows.length - added.length;
-  box.dataset.changed = added.length || removed.length ? "1" : "0";
-  if (!added.length && !removed.length) {
-    box.innerHTML = `<span class="diff-title"></span>`;
-    box.firstChild.textContent = `Mismas filas que ${short} (${same})` + (keyCol ? ` · comparadas por ${keyCol}` : "");
-    return;
-  }
-  box.innerHTML = `<span class="diff-title"></span><span class="diff-counts"><b class="diff-add"></b> · <b class="diff-del"></b> · <span class="diff-same"></span></span>
-    <button class="ghost diff-show" aria-expanded="false">Ver diferencias</button><div class="diff-tables" hidden></div>`;
-  $(".diff-title", box).textContent = `Comparada con ${short}` + (keyCol ? ` por ${keyCol}` : "") + ":";
-  $(".diff-add", box).textContent = `+${added.length} nuevas`;
-  $(".diff-del", box).textContent = `−${removed.length} ya no están`;
-  $(".diff-same", box).textContent = `${same} iguales`;
-  const tables = $(".diff-tables", box);
-  const btn = $(".diff-show", box);
-  btn.addEventListener("click", () => {
-    const open = tables.hidden;
-    tables.hidden = !open;
-    btn.setAttribute("aria-expanded", String(open));
-    btn.textContent = open ? "Ocultar diferencias" : "Ver diferencias";
-    if (open && !tables.childElementCount) {
-      if (added.length) tables.append(tableBlock({ name: "Nuevas", columns: b.columns, rows: added }, card.el));
-      if (removed.length) tables.append(tableBlock({ name: `Ya no están (estaban en ${short})`, columns: a.columns, rows: removed }, card.el));
-      refreshEmailVisibility(card.el);  // las tablas se agregan después de dibujarse: también ocultan correos
-    }
-  });
+  runsView.diff($(".run-diff", card.el), { a: parent.result, b: q.result, parentId: q.parent, queryEl: card.el });
 }
 
 async function repeatQuery(qid, windowMode, btn) {
@@ -1473,75 +1188,16 @@ async function errorText(r) {
 }
 
 
-function addProgress(card, ts, message) {
-  const li = document.createElement("li");
-  li.textContent = `${timeFmt.format(new Date(ts))} · ${message}`;
-  $(".progress", card.el).append(li);
-}
-
 function showApproval(card, ev) {
-  const panel = $(".approval", card.el);
-  panel.hidden = false;
-  $(".approval-reason", panel).textContent = ev.payload.reason;
-  const buttons = [$(".approve", panel), $(".deny", panel)];
-  buttons.forEach((btn) => {
-    btn.disabled = false;
-    btn.onclick = async () => {
-      buttons.forEach((b) => (b.disabled = true));
-      const r = await actions.approve(ev.query_id, btn.classList.contains("approve"));
-      if (!r.ok) buttons.forEach((b) => (b.disabled = false));
-    };
-  });
-  const deadline = new Date(ev.ts).getTime() + ev.payload.timeout_s * 1000;
-  const tick = () => {
-    const left = Math.max(0, Math.round((deadline - Date.now()) / 1000));
-    $(".countdown", panel).textContent = left ? `se rechaza sola en ${left} s` : "plazo vencido";
-    if (!left) clearInterval(card.timer);
-  };
   clearInterval(card.timer);
-  card.timer = setInterval(tick, 1000);
-  tick();
+  card.timer = approvalPanel.show($(".approval", card.el), {
+    reason: ev.payload.reason, ts: ev.ts, timeoutS: ev.payload.timeout_s,
+    decide: (approve) => actions.approve(ev.query_id, approve),
+  });
 }
 
 function hideApproval(card) {
-  clearInterval(card.timer);
-  $(".approval", card.el).hidden = true;
-}
-
-function queryCard(ev, p) {
-  const el = $("#tpl-query").content.firstElementChild.cloneNode(true);
-  fillIcons(el);
-  wireResult(el);
-  const svc = svcOf(p.tool);
-  el.dataset.key = ev.query_id;
-  el.dataset.kind = svc || "other";
-  if (svc) {
-    el.classList.add(`svc-${svc}`);
-    $(".svc-icon", el).innerHTML = ICONS[svc];
-    $(".svc-icon", el).dataset.tip = SERVICES[svc];
-  }
-  $(".tool", el).textContent = p.tool;
-  const env = p.params?.env;
-  if (env && env !== "default") {  // «default»: una fuente sin `environment`, no dice nada
-    const pill = $(".env-pill", el);
-    pill.hidden = false;
-    pill.textContent = env.toUpperCase();
-    pill.dataset.tone = envTone(env);
-    pill.dataset.tip = `Entorno ${env}`;
-  }
-  $(".purpose", el).textContent = p.purpose || "consulta";
-  $("time", el).textContent = timeFmt.format(new Date(ev.ts));
-  const text = p.query || p.params?.sql || p.params?.query;
-  if (text) {
-    const btn = $(".copy-query", el);
-    btn.hidden = false;
-    btn.addEventListener("click", async (e) => {
-      const button = e.currentTarget;
-      await navigator.clipboard.writeText(emailDisplay(el, text));
-      flash(button, "Copiada");
-    });
-  }
-  return el;
+  approvalPanel.hide($(".approval", card.el), card.timer);
 }
 
 // --- lista e inspector ------------------------------------------------------------------------------------
@@ -1720,36 +1376,6 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-function setStatus(el, cls, label) {
-  el.dataset.status = cls;
-  const s = $(".status", el);
-  s.className = `status ${cls}`;
-  s.textContent = label;
-}
-
-// El color de la etiqueta del entorno (va después del ícono del servicio): prod (y prod-archive, production…) en rojo, para que se note; los nombres
-// conocidos con su color y cualquier otro, siempre el mismo de una paleta fija.
-const ENV_TONES = ["note", "ok"];  // sin azul ni naranja (MySQL y CloudWatch) ni rosa (se confunde con prod)
-function envTone(env) {
-  const name = env.toLowerCase();
-  if (/^(prod|prd|production|live)\b/.test(name)) return "prod";
-  if (/^(qa|test|testing|uat)\b/.test(name)) return "qa";
-  if (/^(staging|stage|stg|preprod|pre)\b/.test(name)) return "staging";
-  if (/^(dev|develop|development|local|lab|sandbox)\b/.test(name)) return "dev";
-  let h = 0;
-  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return ENV_TONES[h % ENV_TONES.length];
-}
-
-function metaText(p) {
-  const parts = [`${p.rows} filas`, `${p.duration_ms} ms`];
-  if (p.meta?.cost_usd != null) parts.push(`$${Number(p.meta.cost_usd).toFixed(4)}`);
-  else if (p.meta?.estimated_cost_usd != null) parts.push(`estimado $${Number(p.meta.estimated_cost_usd).toFixed(4)}`);
-  if (p.meta?.total_hits != null) parts.push(`${p.meta.total_hits} hits totales`);
-  if (p.meta?.truncated) parts.push("truncado");
-  return parts.join(" · ");
-}
-
 // --- conexiones ------------------------------------------------------------------------------------------
 
 // Los sistemas (y su nombre corto) llegan en /api/meta, desde config.toml.
@@ -1821,38 +1447,6 @@ function setConnWhen(text, tip = "") {
   $("#conn-when").dataset.tip = tip;
 }
 
-// Popovers de la barra de estado (conexiones y Slack): se abren arriba del botón y se cierran con Esc o clic afuera.
-const popovers = (() => {
-  let open = null;
-  function show(pop, button) {
-    if (open && open.pop !== pop) hide();
-    pop.hidden = false;
-    button.setAttribute("aria-expanded", "true");
-    const r = button.getBoundingClientRect();
-    const w = pop.offsetWidth;
-    pop.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, r.left))}px`;
-    pop.style.bottom = `${window.innerHeight - r.top + 6}px`;
-    open = { pop, button };
-  }
-  function hide() {
-    if (!open) return;
-    open.pop.hidden = true;
-    open.button.setAttribute("aria-expanded", "false");
-    open = null;
-  }
-  function toggle(pop, button) {
-    if (open?.pop === pop) hide();
-    else show(pop, button);
-  }
-  document.addEventListener("click", (e) => {
-    if (!open || open.pop.contains(e.target) || open.button.contains(e.target)) return;
-    // Un clic en un diálogo abierto desde el popover (elegir un mensaje de Slack) no lo cierra.
-    if (e.target.closest?.("dialog")) return;
-    hide();
-  });
-  document.addEventListener("keydown", (e) => e.key === "Escape" && open && !document.querySelector("dialog[open]") && hide());
-  return { show, hide, toggle, isOpen: (pop) => open?.pop === pop };
-})();
 
 // El resumen del popover de conexiones. expand() lo abre (lo usa la guía).
 const connPanel = (() => {

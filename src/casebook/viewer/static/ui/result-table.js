@@ -27,24 +27,6 @@ function refreshEmailVisibility(el) {
   button.setAttribute("aria-pressed", String(visible));
 }
 
-function wireResult(el) {
-  $(".toggle-emails", el).addEventListener("click", () => {
-    el.dataset.emailsVisible = String(el.dataset.emailsVisible !== "true");
-    refreshEmailVisibility(el);
-  });
-  el.querySelectorAll(".insp-tabs button").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      el.querySelectorAll(".insp-tabs button").forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
-      el.querySelectorAll(".tab-panel").forEach((panel) => (panel.hidden = panel.dataset.panel !== btn.dataset.tab));
-      if (btn.dataset.tab === "query") {
-        $(".query-full", el).textContent = $(".query-text", el).textContent || "Sin texto de consulta: mira los parámetros.";
-        $(".progress-label", el).hidden = !$(".progress", el).childElementCount;
-        refreshEmailVisibility(el);
-      }
-    })
-  );
-}
-
 function renderResult(el, data) {
   $(".result", el).hidden = false;
   const tables = [{ name: data.tables?.length ? "resultado" : "", columns: data.columns, rows: data.rows }, ...(data.tables || [])];
