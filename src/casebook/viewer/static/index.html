@@ -127,6 +127,52 @@
     <div class="modal-body pick-body" aria-live="polite"></div>
     <div class="pick-foot" aria-live="polite" hidden></div>
   </dialog>
+  <dialog id="slack-enable-modal" class="card-modal slack-enable-modal" aria-labelledby="slack-enable-title">
+    <div class="modal-bar">
+      <h2 id="slack-enable-title">Activar vigilancia de Slack</h2>
+      <button class="icon-btn modal-close" aria-label="Cerrar" data-icon="close"></button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-desc">
+        Selecciona desde qué momento deseas comenzar a monitorear los mensajes del canal:
+      </p>
+      <div class="slack-lookback-options" role="radiogroup" aria-label="Momento de inicio">
+        <label class="lookback-option">
+          <input type="radio" name="slack-lookback" value="0" checked>
+          <div class="option-content">
+            <span class="option-title">⚡ Solo tiempo real (Recomendado)</span>
+            <span class="option-desc">Analiza únicamente los mensajes nuevos que lleguen a partir de ahora.</span>
+          </div>
+        </label>
+        <label class="lookback-option lookback-option-custom">
+          <input type="radio" name="slack-lookback" value="custom">
+          <div class="option-content">
+            <span class="option-title">🕒 Mensajes anteriores</span>
+            <span class="option-desc">
+              Analizar mensajes recibidos en las últimas
+              <span class="lookback-input-group">
+                <input type="number" id="slack-custom-hours" min="1" max="24" value="1" step="1" aria-label="Horas hacia atrás">
+                <span class="unit">horas</span>
+              </span>
+              (mínimo 1 h, máximo 24 h).
+            </span>
+            <div class="quick-presets">
+              <button type="button" class="chip-preset" data-hours="1">1h</button>
+              <button type="button" class="chip-preset" data-hours="2">2h</button>
+              <button type="button" class="chip-preset" data-hours="3">3h</button>
+              <button type="button" class="chip-preset" data-hours="6">6h</button>
+              <button type="button" class="chip-preset" data-hours="12">12h</button>
+              <button type="button" class="chip-preset" data-hours="24">24h</button>
+            </div>
+          </div>
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="ghost modal-cancel">Cancelar</button>
+        <button type="button" class="primary modal-confirm">Activar vigilancia</button>
+      </div>
+    </div>
+  </dialog>
 
   <script src="/static/pwa.js"></script>
   <script src="/static/core/api.js"></script>
@@ -153,6 +199,9 @@
   <script src="/static/ui/conclusion.js"></script>
   <script src="/static/ui/slack-card.js"></script>
   <script src="/static/ui/popover.js"></script>
+  <script src="/static/ui/card-modal.js"></script>
+  <script src="/static/ui/palette.js"></script>
+  <script src="/static/ui/slack-panel.js"></script>
   <script src="/static/manual.js"></script>
   <script src="/static/settings.js"></script>
   <script src="/static/skills.js"></script>

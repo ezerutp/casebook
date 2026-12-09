@@ -188,3 +188,49 @@ def test_el_selector_de_ajustes_guarda_y_monta(open_page, viewer):
     mounted(page, "prueba")
     assert 'template = "prueba"' in config.CONFIG_PATH.read_text()
     assert page.errors == []
+
+
+def test_componentes_compartidos_sin_el_marcado_de_consola(open_page, viewer):
+    """La paleta ⌘K, el modal de la consulta citada y el panel de Slack (ui/) arman su propio marcado: funcionan en
+    una plantilla que no tiene nada de Consola."""
+    page = open_page(f"/?template=prueba#/sessions/{viewer.ids['current']}")
+    mounted(page, "prueba")
+    assert page.locator("#timeline").count() == 0
+    page.evaluate("""() => {
+      const slot = document.querySelector("#app");
+      window.pal = createPalette({ slot, commands: [{ label: "Saludar", icon: "plus", run: () => (window.ran = true) }] });
+      const li = Object.assign(document.createElement("li"), { textContent: "Una consulta" });
+      li.dataset.key = "a1b2c3d4e5f6";
+      document.querySelector(".p-queries").replaceChildren(li);
+      window.modal = createCardModal({ slot, onGoto: (key) => (window.goto = key) });
+      const pop = document.createElement("div");
+      slot.append(pop);
+      createSlackPanel({ slot: pop, onState: (st) => (window.slackSeen = typeof st.enabled === "boolean") });
+    }""")
+
+    # Paleta: ⌘K la abre, la búsqueda va a todas las sesiones y ↵ corre el comando.
+    page.keyboard.press("Control+k")
+    page.locator("#palette").wait_for(state="visible")
+    page.keyboard.type("leads")
+    page.locator("#search-results a").first.wait_for()
+    assert "leads" in page.locator("#search-results").inner_text()
+    page.locator("#search").fill("Salu")
+    page.wait_for_function("document.querySelectorAll('#pal-commands .pal-cmd').length === 1")
+    page.locator("#search").press("Enter")
+    page.wait_for_function("window.ran === true && !document.querySelector('#palette').open")
+
+    # Modal: muestra el elemento mismo y lo devuelve a su lugar al cerrar o al ir al timeline.
+    key = "a1b2c3d4e5f6"
+    page.evaluate(f"modal.show(document.querySelector('.p-queries li'), {json.dumps(key)})")
+    page.locator("#card-modal").wait_for(state="visible")
+    assert page.evaluate(f"modal.find({json.dumps(key)}) !== null && modal.key === {json.dumps(key)}")
+    assert page.locator(".p-queries li").count() == 0  # el elemento mismo, no una copia
+    page.locator("#card-modal .modal-goto").click()
+    page.wait_for_function(f"window.goto === {json.dumps(key)} && !modal.open")
+    assert page.locator(f".p-queries li[data-key='{key}']").count() == 1
+
+    # Slack: el panel se arma y le pasa el estado a la plantilla.
+    page.locator("#slack-panel").wait_for(state="attached")
+    page.wait_for_function("window.slackSeen === true")
+    assert page.locator("#slack-panel #slack-toggle").count() == 1
+    assert page.errors == []
