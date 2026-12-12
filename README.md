@@ -90,9 +90,21 @@ también lo abren al reinstalar. Detalle de cada paso en [Instalación](docs/ins
 | Comando | Instala | Cuándo |
 |---|---|---|
 | **`casebook update`** | `main` del remoto: hace `git fetch` en el repo de donde instalaste y arma el paquete desde `origin/main` | Para traer la última versión. No toca tu rama ni tus cambios locales |
+| **`casebook update <versión>`** | Una versión publicada (el tag `v<versión>`), más nueva o más vieja que la tuya | Para fijar una versión o volver a una que funcionaba. `casebook releases` lista las que hay |
 | **`casebook update-dev`** | Tu copia de trabajo tal como está: la rama actual y los cambios sin commit | Para probar tus cambios sin pasar a modo desarrollo |
 
-Los dos vuelven a copiar la extensión de Chrome si está registrada, y no abren el asistente. Después reinicia Claude
+Por ejemplo, para volver a la 0.11.0 y después regresar a la última:
+
+```bash
+casebook releases          # las últimas 10: fecha, qué trajo cada una y cuál tienes (●)
+casebook update 0.11.0     # instala esa versión
+casebook update            # vuelve a main
+```
+
+Si el pack activo pide una versión más nueva que la que eliges, `update` no la instala (sin pack compatible, la
+app no cargaría sus fuentes): instala antes un pack que la acepte o repite con `--forzar`.
+
+Todos vuelven a copiar la extensión de Chrome si está registrada, y no abren el asistente. Después reinicia Claude
 Code (o `/mcp` → reconectar casebook) y recarga el visor. Tus sesiones, conocimiento y credenciales no se tocan.
 En modo desarrollo no hacen falta: basta `git pull`.
 
@@ -102,7 +114,8 @@ En modo desarrollo no hacen falta: basta `git pull`.
 |---|---|
 | `casebook --version` / `casebook -v` | Muestra la versión instalada de casebook |
 | `casebook setup [--gui \| --consola] [--preview]` | Abre el asistente de configuración |
-| `casebook update` / `casebook update-dev` | Actualiza la instalación local (ver [Actualizar](#actualizar)) |
+| `casebook update [versión]` / `casebook update-dev` | Actualiza la instalación local: a `main`, a una versión publicada o a tu copia de trabajo (ver [Actualizar](#actualizar)) |
+| `casebook releases [--todas]` | Lista las versiones publicadas, qué trajo cada una y cuál tienes instalada |
 | `casebook doctor [--requisitos] [--detalle]` | Revisa requisitos y conexiones en vivo, y repara túneles. `--requisitos`: solo la máquina, sin probar sesiones; `--detalle`: el texto completo de cada chequeo, también los requisitos que están bien |
 | `casebook viewer [--no-browser]` (o `start`) | Abre el visor de sesiones, viejas o en vivo, sin necesidad del agente |
 | `casebook stop [all]` | Detiene el visor abierto con `viewer`. `all`: todos los visores y servidores MCP de tu usuario |

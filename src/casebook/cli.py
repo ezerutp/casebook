@@ -1,4 +1,4 @@
-"""CLI: casebook {mcp, viewer, stop, login, logout, extension, setup, update, update-dev, doctor, export, demo}."""
+"""CLI: casebook {mcp, viewer, stop, login, logout, extension, setup, update, update-dev, releases, doctor, export, demo}."""
 
 from __future__ import annotations
 
@@ -539,7 +539,10 @@ def cmd_update(args: argparse.Namespace) -> int:
     from . import update
 
     try:
-        return update.run(dev=args.cmd == "update-dev")
+        if args.cmd == "releases":
+            return update.releases(limit=None if args.todas else 10)
+        return update.run(dev=args.cmd == "update-dev", version=getattr(args, "version", None),
+                          force=getattr(args, "forzar", False))
     except update.UpdateError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -808,9 +811,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--version", default="0.1.0", help="export: la versión del pack")
     p.set_defaults(func=cmd_pack)
 
-    sub.add_parser(
-        "update", help="actualiza la instalación local con main del repo (git fetch; no toca tu rama ni tus cambios)"
-    ).set_defaults(func=cmd_update)
+    p = sub.add_parser(
+        "update", help="actualiza la instalación local con main del repo, o con una versión publicada",
+        description="Sin versión: instala main del remoto. Con versión (0.11.0 o v0.11.0): instala ese release, más "
+                    "nuevo o más viejo que el actual. `casebook releases` lista los que hay. No toca tu rama ni tus "
+                    "cambios locales.",
+    )
+    p.add_argument("version", nargs="?", help="la versión a instalar (por ejemplo 0.11.0); sin ella, main")
+    p.add_argument("--forzar", action="store_true",
+                   help="instalarla aunque el pack activo pida una versión más nueva")
+    p.set_defaults(func=cmd_update)
+    p = sub.add_parser("releases", help="lista las versiones publicadas: fecha, qué trajo cada una y cuál tienes")
+    p.add_argument("--todas", action="store_true", help="todas, no solo las últimas 10")
+    p.set_defaults(func=cmd_update)
     sub.add_parser(
         "update-dev", help="actualiza la instalación local con tu copia de trabajo del repo, cambios sin commit incluidos"
     ).set_defaults(func=cmd_update)
