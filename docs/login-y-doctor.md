@@ -114,4 +114,20 @@ de requisitos, la línea "servidor SSH … responde" es la prueba directa de la 
 problema no es el paquete sino el acceso al servidor SSH. El detalle de cada intento queda en
 `~/.local/share/casebook/tunnel-*.log`.
 
+## Bitácora de sesiones
+
+Para saber por qué se cayó un login, `~/.local/share/casebook/logs/sesiones.log` anota, para cada fuente
+(OpenSearch, CloudWatch, MySQL y las de plugins):
+
+- **cuándo se guardó una sesión y de dónde vino**: extensión de Chrome, login en ventana aparte, `casebook login`
+  o el asistente;
+- **cuándo el servicio la renovó**, con la hora hasta la que valen los tokens nuevos;
+- **cuándo la rechazó y por qué**, con el motivo que da el servicio (por ejemplo
+  `NotAuthorizedException: Token is inactive`) y hasta cuándo valían los tokens enviados;
+- **cuándo una fuente pasó de funcionar a fallar, o al revés**, según los chequeos de `doctor` y del visor. Solo se
+  anotan los cambios, no cada chequeo.
+
+Cada línea lleva la hora local, la fuente y el pid del proceso que la escribió. Nunca guarda valores de cookies,
+tokens ni contraseñas: solo nombres de cookies y vencimientos. Al pasar de 2 MB se renombra a `sesiones.log.1`.
+
 Siguiente: [Uso del visor y las sesiones](uso.md)

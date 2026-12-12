@@ -245,7 +245,7 @@ def cmd_login(args: argparse.Namespace) -> int:
         user = input("usuario: ").strip()
         password = getpass.getpass("contraseña: ")
         try:
-            credentials.set_db_login(user, password, system.keyring)
+            credentials.set_db_login(user, password, system.keyring, origin="casebook login")
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
@@ -266,7 +266,7 @@ def cmd_login(args: argparse.Namespace) -> int:
             if f.required and not values[f.key]:
                 print(f"error: {f.label} es obligatorio", file=sys.stderr)
                 return 1
-        credentials.set_secret(system, values)
+        credentials.set_secret(system, values, origin="casebook login")
         print("Guardado en el keyring. Verificando con `doctor`...\n")
         return cmd_doctor(args)
     from . import login

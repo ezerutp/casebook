@@ -16,7 +16,7 @@ from demo_pack import acme as _acme
 @pytest.fixture
 def keyring_(monkeypatch):
     store = {}
-    monkeypatch.setattr(credentials, "set_cookie", lambda system, value: store.__setitem__(system.id, value))
+    monkeypatch.setattr(credentials, "set_cookie", lambda system, value, origin="": store.__setitem__(system.id, value))
     return store
 
 

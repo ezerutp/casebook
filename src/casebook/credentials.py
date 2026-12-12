@@ -15,6 +15,7 @@ from pathlib import Path
 
 import keyring
 
+from . import session_log
 from .config import DbCredentials
 from .systems import MYSQL_KEYRING, System
 
@@ -29,11 +30,14 @@ def normalize_cookie(raw: str) -> str:
     return value
 
 
-def set_cookie(system: System, raw: str) -> None:
+def set_cookie(system: System, raw: str, origin: str = "") -> None:
+    """`origin`: de dónde vino (login en ventana, extensión de Chrome...), para la bitácora de sesiones."""
     value = normalize_cookie(raw)
     if "=" not in value:
         raise ValueError("eso no parece un header cookie (se esperaba nombre=valor; ...)")
+    previous = keyring.get_password(SERVICE, system.keyring)
     keyring.set_password(SERVICE, system.keyring, value)
+    session_log.saved(system.id, origin, value, previous)
 
 
 def get_cookie(system: System) -> str | None:
@@ -44,12 +48,14 @@ def delete_cookie(system: System) -> None:
     try:
         keyring.delete_password(SERVICE, system.keyring)
     except keyring.errors.PasswordDeleteError:
-        pass
+        return
+    session_log.record(system.id, "sesión borrada")
 
 
-def set_secret(system: System, values: dict[str, str]) -> None:
+def set_secret(system: System, values: dict[str, str], origin: str = "") -> None:
     """Usuario y contraseña o API key de un sistema con auth="secret", como JSON en su entrada del keyring."""
     keyring.set_password(SERVICE, system.keyring, json.dumps(values))
+    session_log.record(system.id, f"credenciales guardadas ({origin or 'sin origen'}) · campos: {', '.join(values)}")
 
 
 def get_secret(system: System) -> dict[str, str] | None:
@@ -81,6 +87,7 @@ def refresh_from_response(system: System, cookie: str, set_cookies: dict[str, st
     updated = merge_cookie(cookie, set_cookies)
     if updated != cookie:
         keyring.set_password(SERVICE, system.keyring, updated)
+        session_log.rotated(system.id, set_cookies)
     return updated
 
 
@@ -153,17 +160,19 @@ def db_login_source(source: DbCredentials | None = None, entry: str = MYSQL_KEYR
     return None
 
 
-def set_db_login(user: str, password: str, entry: str = MYSQL_KEYRING) -> None:
+def set_db_login(user: str, password: str, entry: str = MYSQL_KEYRING, origin: str = "") -> None:
     if not user or not password:
         raise ValueError("usuario y contraseña son obligatorios")
     keyring.set_password(SERVICE, entry, json.dumps({"user": user, "password": password}))
+    session_log.record(entry, f"credenciales guardadas ({origin or 'sin origen'}) · usuario y contraseña")
 
 
 def delete_db_login(entry: str = MYSQL_KEYRING) -> None:
     try:
         keyring.delete_password(SERVICE, entry)
     except keyring.errors.PasswordDeleteError:
-        pass
+        return
+    session_log.record(entry, "credenciales borradas")
 
 
 def get_db_login(source: DbCredentials | None = None, entry: str = MYSQL_KEYRING) -> tuple[str, str] | None:

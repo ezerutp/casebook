@@ -15,7 +15,7 @@ from urllib.parse import quote
 import anyio
 import httpx
 
-from .. import credentials, systems
+from .. import credentials, session_log, systems
 from ..config import Config
 from ..doctor import set_cookies
 from . import os_tunnel
@@ -58,7 +58,8 @@ class OpenSearchClient:
     async def request(self, method: str, path: str, body: dict | None = None, timeout: float = 60) -> Any:
         cookie = credentials.get_cookie(self.system)
         if not cookie:
-            raise SessionExpired(f"no hay sesión guardada para {self.env}. Corre `casebook login {self.system.id}`")
+            raise SessionExpired(f"no hay sesión guardada para {self.env}. Corre `casebook login {self.system.id}`",
+                                 source=self.system.id)
         # Si hace rato que no se usa, se prueba el túnel antes (un handshake): un túnel colgado se repara ya,
         # en vez de esperar el timeout de la consulta.
         if time.monotonic() - _last_ok.get(self.env, 0) > TUNNEL_RECHECK_S:
@@ -71,10 +72,14 @@ class OpenSearchClient:
         _last_ok[self.env] = time.monotonic()
 
         credentials.refresh_from_response(self.system, cookie, set_cookies(resp))
-        if resp.status_code == 401 or resp.is_redirect:
+        if _session_rejected(resp):
+            reason = session_log.http_reason(resp)
+            session_log.rejected(self.system.id, reason, cookie)
             raise SessionExpired(
-                f"la sesión de OpenSearch {self.env} venció. Haz login en Dashboards y corre "
-                f"`casebook login {self.system.id}`"
+                f"la sesión de OpenSearch {self.env} venció o fue revocada ({reason}). Haz login en Dashboards y "
+                f"corre `casebook login {self.system.id}`",
+                source=self.system.id,
+                logged=True,
             )
         try:
             data = resp.json()
@@ -121,6 +126,14 @@ class OpenSearchClient:
 
 class _TunnelProblem(Exception):
     pass
+
+
+def _session_rejected(resp: httpx.Response) -> bool:
+    """La sesión no sirve: 401, la redirección al login, o el 403 en HTML con que responde Dashboards cuando sus
+    tokens no valen (p. ej. revocados). Un 403 en JSON es de OpenSearch (permisos sobre un índice), no de la sesión."""
+    if resp.status_code == 401 or resp.is_redirect:
+        return True
+    return resp.status_code == 403 and "json" not in resp.headers.get("content-type", "")
 
 
 # --- tablas --------------------------------------------------------------------------------------------------

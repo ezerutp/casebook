@@ -138,7 +138,7 @@ def handle(cfg, message: dict) -> dict:
             return {"ok": False, "detail": "mensaje inválido"}
         result = login.browser_target(cfg, system).check(cookie)
         if result.ok:
-            credentials.set_cookie(system, result.cookie or cookie)
+            credentials.set_cookie(system, result.cookie or cookie, origin="extensión de Chrome")
             _update_status(system_id, ok=True, detail="sesión guardada", info=list(result.info))
             return {"ok": True, "detail": "sesión guardada"}
         if not result.retry:

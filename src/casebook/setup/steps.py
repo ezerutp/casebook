@@ -649,7 +649,7 @@ def sessions() -> list[dict]:
             result = login.browser_target(cfg, system).check(saved)
             if result.ok:
                 if result.cookie and result.cookie != saved:
-                    credentials.set_cookie(system, result.cookie)
+                    credentials.set_cookie(system, result.cookie, origin="revalidada por el asistente")
                 # La primera línea (de quién es la sesión) en la tarjeta; el presupuesto y demás, aparte.
                 status, detail = "ok", result.info[0] if result.info else "sesión vigente"
                 extra = ". ".join(result.info[1:])

@@ -63,7 +63,7 @@ def _current_session(system: System, check: Callable[[str], Validation], replace
     result = check(saved)
     if result.ok:
         if result.cookie and result.cookie != saved:
-            credentials.set_cookie(system, result.cookie)
+            credentials.set_cookie(system, result.cookie, origin="revalidada al iniciar `casebook login`")
         print(f"   Ya tienes una sesión válida guardada. {'. '.join(result.info) or result.detail}.")
         if replace is not None:
             if not replace:
@@ -141,7 +141,7 @@ def login_browser(cfg: Config, system: System, timeout_s: int = 300, mode: str =
                 print("La validación no pudo conectar al servicio; revisa la red o el túnel y vuelve a intentar.")
                 return True  # terminar la espera sin guardar
             return False
-        credentials.set_cookie(system, result.cookie or cookie)
+        credentials.set_cookie(system, result.cookie or cookie, origin="login en ventana aparte (Playwright)")
         saved = True
         print("✓ Sesión validada y guardada en el keyring.")
         for line in result.info:

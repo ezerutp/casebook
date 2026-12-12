@@ -31,7 +31,7 @@ GOOD = "ACCESS-TOKEN=a; ID-TOKEN=i; REFRESH-TOKEN=r; security_authentication=s; 
 @pytest.fixture
 def saved(monkeypatch):
     out = {}
-    monkeypatch.setattr(login.credentials, "set_cookie", lambda system, value: out.__setitem__(system.id, value))
+    monkeypatch.setattr(login.credentials, "set_cookie", lambda system, value, origin="": out.__setitem__(system.id, value))
     monkeypatch.setattr(login.credentials, "get_cookie", lambda system: out.get(system.id))
     monkeypatch.setattr("builtins.input", lambda prompt="": "")  # el "presiona Enter"
     return out

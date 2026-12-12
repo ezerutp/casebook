@@ -171,7 +171,7 @@ def test_cli_login_saves_a_secret(direct, monkeypatch):
     cfg, *_ = direct("basic")
     saved = {}
     monkeypatch.setattr(cli.config, "load", lambda *a: cfg)
-    monkeypatch.setattr(cli.credentials, "set_secret", lambda system, values: saved.update({system.id: values}))
+    monkeypatch.setattr(cli.credentials, "set_secret", lambda system, values, origin="": saved.update({system.id: values}))
     monkeypatch.setattr("builtins.input", lambda prompt="": "bob")
     monkeypatch.setattr(cli.getpass, "getpass", lambda prompt="": "bien")
     monkeypatch.setattr(cli, "cmd_doctor", lambda args: 0)
