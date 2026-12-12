@@ -1025,23 +1025,11 @@
           },
         },
         {
-          id: "informe",
-          kicker: "El caso",
-          title: "La sesión se lee como un informe",
-          text: "Arriba, de qué card es y cuándo se abrió; enseguida la conclusión, con lo que se consultó y lo que costó, antes "
-            + "que la evidencia que la sostiene.",
-          target: () => document.querySelector(".ed-verdict"),
-          place: "bottom",
-          async enter() {
-            await guide.showCase();
-          },
-        },
-        {
           id: "bitacora",
-          kicker: "Bitácora",
-          title: "Una línea por evento",
-          text: "Toda la investigación en orden: consultas, notas y conexiones. Al hacer clic en una se abre en su lugar, con su "
-            + "resultado completo, sin salir del informe.",
+          kicker: "El informe",
+          title: "La sesión se lee como un informe",
+          text: "Arriba, de qué card es y cuándo se abrió; después la conclusión, la evidencia y al final la bitácora, con una "
+            + "línea por evento. Al hacer clic en una se abre en su lugar, con su resultado completo, sin salir del informe.",
           target: () => document.querySelector("#ed-log"),
           place: "top",
           async enter() {

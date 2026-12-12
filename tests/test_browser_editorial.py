@@ -354,10 +354,6 @@ def test_la_guia_de_b_walk(open_page, viewer):
     assert page.evaluate("api.transport") == "custom"  # la demo es un transporte, no reemplaza fetch
 
     page.locator(".tour .tour-next").click()
-    page.wait_for_function("document.querySelector('.tour').dataset.step === 'informe'")
-    page.wait_for_function("document.querySelector('.ed-verdict') !== null")
-
-    page.locator(".tour .tour-next").click()
     page.wait_for_function("document.querySelector('.tour').dataset.step === 'bitacora'")
     page.wait_for_function("document.querySelectorAll('#ed-log > .card').length > 0", timeout=15000)
 

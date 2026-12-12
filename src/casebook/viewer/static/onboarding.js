@@ -652,7 +652,9 @@ function createOnboarding() {
     let target = null;
     const hole = { x: innerWidth / 2, y: innerHeight / 2, w: 0, h: 0 };
     const goal = { ...hole, px: 0, py: 0 };
-    const ease = { duration: D(0.6), ease: "power3.out" };
+    // El elenco sigue al elemento y al popover con quickTo: con movimiento reducido la duración no puede ser 0 (el
+    // tween no llegaría a aplicarse y el hueco se quedaría en el centro).
+    const ease = { duration: Math.max(0.02, D(0.6)), ease: "power3.out" };
     const holeTo = Object.fromEntries(["x", "y", "w", "h"].map((k) => [k, gsap.quickTo(hole, k, ease)]));
     const popTo = { x: gsap.quickTo(pop, "x", ease), y: gsap.quickTo(pop, "y", ease) };
 
