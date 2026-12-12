@@ -182,7 +182,8 @@ def test_el_selector_de_ajustes_guarda_y_monta(open_page, viewer):
     page = open_page("/#/settings/apariencia")
     picker = page.locator("[data-cap='template-picker']")
     picker.scroll_into_view_if_needed()
-    assert picker.locator(".template-card").count() == 2
+    shown = picker.locator(".template-card").evaluate_all("cards => cards.map((c) => c.dataset.template)")
+    assert {"consola", "indigo", "prueba"} <= set(shown)
     assert picker.locator(".template-card[aria-checked='true']").get_attribute("data-template") == "consola"
     picker.locator(".template-card[data-template='prueba']").click()
     mounted(page, "prueba")
@@ -233,4 +234,51 @@ def test_componentes_compartidos_sin_el_marcado_de_consola(open_page, viewer):
     page.locator("#slack-panel").wait_for(state="attached")
     page.wait_for_function("window.slackSeen === true")
     assert page.locator("#slack-panel #slack-toggle").count() == 1
+    assert page.errors == []
+
+
+def test_indigo_caso_con_linea_de_tiempo_plegada_y_respuesta(open_page, viewer):
+    """A · Nocturno índigo: la lista de casos, una sola consulta desplegada (clic despliega otra y queda en la
+    dirección), la respuesta del caso con la última nota (el borrador va en su caja) y sin errores."""
+    page = open_page(f"/?template=indigo#/sessions/{viewer.ids['current']}")
+    mounted(page, "indigo")
+    page.locator("#ix-timeline > .query").first.wait_for()
+    assert page.locator(".ix-case-item[aria-current='page']").count() == 1
+    assert page.locator("#ix-timeline > .query:not(.folded)").count() == 1
+    folded = page.locator("#ix-timeline > .query.folded").first
+    key = folded.get_attribute("data-key")
+    folded.click()
+    page.wait_for_function(f"location.hash.endsWith('/{key}')")
+    assert page.locator("#ix-timeline > .query:not(.folded)").get_attribute("data-key") == key
+    assert page.locator("#ix-conclusion .ix-label").text_content() == "Última nota"
+    assert page.locator("#ix-draft .ix-draft-title").text_content().startswith("Borrador para")
+    assert page.errors == []
+
+
+def test_indigo_la_guia_abre_en_consola(open_page, viewer):
+    """La guía recorre Consola hasta que cada plantilla tenga la suya: el botón de A pasa la pestaña a Consola y la
+    arranca."""
+    page = open_page("/?template=indigo#/sessions", fixed_time=False)
+    mounted(page, "indigo")
+    with page.expect_navigation():
+        page.locator("#ix-guide").click()
+    page.wait_for_function("typeof casebook !== 'undefined' && casebook.templates.mounted === 'consola'")
+    page.locator(".tour #tour-title").wait_for()
+    assert page.evaluate("sessionStorage.getItem('casebook-guide-start')") is None
+    assert page.errors == []
+
+
+def test_consola_e_indigo_en_caliente_ida_y_vuelta(open_page, viewer):
+    """Consola → A → Consola sin recargar: los scripts de las dos conviven (sin nombres repetidos) y la sesión sigue."""
+    page = open_page(f"/#/settings/apariencia")
+    picker = page.locator("[data-cap='template-picker']")
+    picker.locator(".template-card[data-template='indigo']").click()
+    mounted(page, "indigo")
+    page.locator("#settings-view").wait_for(state="visible")
+    page.locator("[data-cap='template-picker'] .template-card[data-template='consola']").click()
+    mounted(page, "consola")
+    page.evaluate(f"location.hash = '#/sessions/{viewer.ids['current']}'")
+    page.locator("#timeline > li.row").first.wait_for()
+    page.keyboard.press("Control+k")
+    page.locator("#palette").wait_for(state="visible")
     assert page.errors == []

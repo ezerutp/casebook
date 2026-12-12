@@ -4,6 +4,8 @@
 // createCardModal({slot, onGoto(key)}) arma el <dialog> en `slot` y devuelve {show(el, key), close(), find(key),
 // open, key}. `onGoto` es «Ver en el timeline»: la plantilla decide qué significa (elegir la tarjeta, desplegarla…).
 
+// El modal de la plantilla montada.
+let cardModal = null;
 function createCardModal({ slot, onGoto }) {
   const dialog = document.createElement("dialog");
   dialog.id = "card-modal";

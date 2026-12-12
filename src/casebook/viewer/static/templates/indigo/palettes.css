@@ -1,0 +1,64 @@
+/* A · Nocturno índigo: sus paletas (rediseno-visor.figcraft, páginas 1 y 1b). Tinta azulada con superficies
+   escalonadas y acento índigo; PROD en ámbar, el rojo solo para errores. data-theme siempre trae el modo efectivo. */
+
+:root[data-template="indigo"][data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e1016;
+  --panel: #161922;
+  --surface-2: #1c2030;
+  --border: #252a36;
+  --text: #e6e8ef;
+  --muted: #8a90a2;
+  --accent: #7c83ff;       /* índigo: texto, líneas y el paso actual */
+  --accent-fill: #7c83ff;  /* relleno del botón principal, con texto oscuro */
+  --on-accent: #0e1016;
+  --accent-soft: #232651;  /* fondo de lo elegido y de la conclusión */
+  --accent-solid: #5558e8;
+  --ok: #3dd68c;
+  --ok-soft: #12291f;
+  --run: #f5b454;
+  --run-soft: #2b2416;
+  --fail: #ff6b6b;
+  --fail-soft: #2e1719;
+  --code-bg: #11131b;
+  --note-bg: #231a33;
+  --note-border: #3b2b57;
+  --svc-os: #2dd4bf;
+  --svc-cw: #fb923c;
+  --svc-db: #60a5fa;
+  --svc-note: #c084fc;
+  --svc-slack: #f472b6;
+  --env-prod: #f5b454;
+}
+
+/* Claro: el mismo layout; el índigo baja a #5558e8 para que el blanco encima y el índigo sobre blanco pasen AA.
+   ok, warn y fail como texto solo sobre --panel (sobre --surface-2 quedan bajo 4.5:1). */
+:root[data-template="indigo"][data-theme="light"] {
+  color-scheme: light;
+  --bg: #f5f6fa;
+  --panel: #ffffff;
+  --surface-2: #eef0f6;
+  --border: #e1e4ec;
+  --text: #161922;
+  --muted: #5f6578;
+  --accent: #5558e8;
+  --accent-fill: #5558e8;
+  --on-accent: #ffffff;
+  --accent-soft: #e8e9ff;
+  --accent-solid: #5558e8;
+  --ok: #15803d;
+  --ok-soft: #e7f5ec;
+  --run: #b45309;
+  --run-soft: #fef3c7;
+  --fail: #dc2626;
+  --fail-soft: #fdecec;
+  --code-bg: #f3f4f9;
+  --note-bg: #f5edff;
+  --note-border: #e3d2fb;
+  --svc-os: #0f766e;
+  --svc-cw: #c2410c;
+  --svc-db: #1d4ed8;
+  --svc-note: #7e22ce;
+  --svc-slack: #be185d;
+  --env-prod: #b45309;
+}

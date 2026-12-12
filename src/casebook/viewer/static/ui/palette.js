@@ -8,6 +8,9 @@
 // - onOpen(): antes de mostrarse (refrescar lo de `extra`). onSearching(bool): empieza o termina una búsqueda.
 // Devuelve {open, close, setQuery(q), query, shortcut, el}.
 
+// La paleta de la plantilla montada (la guía la usa con este nombre).
+let palette = null;
+
 // Lo que encuentra la búsqueda, en palabras.
 const SEARCH_KIND = {
   note: "nota",

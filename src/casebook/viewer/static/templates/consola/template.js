@@ -453,8 +453,8 @@ function createRunCard() {
   };
 }
 
-// La consulta que cita una nota se ve en el modal compartido (ui/card-modal.js) sin dejar la nota del inspector.
-let cardModal = null;
+// La consulta que cita una nota se ve en el modal compartido (ui/card-modal.js, `cardModal`) sin dejar la nota del
+// inspector.
 
 function openCardModal(id) {
   const card = sessionCards.cards.get(id);
@@ -1526,7 +1526,6 @@ function renderSlackBar(st) {
     : "Vigilancia apagada. Clic: encenderla o analizar un mensaje.";
 }
 
-let palette = null;
 // Ir a un caso (la lista de sesiones con sus filtros, dentro de la paleta), buscar texto en todas las sesiones y
 // correr un comando: la paleta compartida (ui/palette.js) con los comandos de Consola.
 const PALETTE_SESSIONS = `
@@ -1841,6 +1840,13 @@ casebook.templates.register({
     if (currentView() === "skills") skillsView.show();
     if (currentView() === "knowledge") knowledgeView.show();
     remoteView.refresh();
+    // La guía pedida desde otra plantilla: recorre Consola hasta que cada plantilla tenga la suya.
+    let guideAsked = false;
+    try {
+      guideAsked = sessionStorage.getItem("casebook-guide-start") === "1";
+      sessionStorage.removeItem("casebook-guide-start");
+    } catch {}
+    if (guideAsked) void onboarding.start();
   },
   unmount() {
     if (cardModal?.open) cardModal.close();
