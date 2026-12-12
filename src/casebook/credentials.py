@@ -8,19 +8,14 @@
 
 from __future__ import annotations
 
-import base64
-import contextlib
-import fcntl
 import json
 import os
 import shlex
-import time
-from collections.abc import Iterator
 from pathlib import Path
 
 import keyring
 
-from . import config
+from . import session_log
 from .config import DbCredentials
 from .systems import MYSQL_KEYRING, System
 
@@ -35,11 +30,14 @@ def normalize_cookie(raw: str) -> str:
     return value
 
 
-def set_cookie(system: System, raw: str) -> None:
+def set_cookie(system: System, raw: str, origin: str = "") -> None:
+    """`origin`: de dónde vino (login en ventana, extensión de Chrome...), para la bitácora de sesiones."""
     value = normalize_cookie(raw)
     if "=" not in value:
         raise ValueError("eso no parece un header cookie (se esperaba nombre=valor; ...)")
+    previous = keyring.get_password(SERVICE, system.keyring)
     keyring.set_password(SERVICE, system.keyring, value)
+    session_log.saved(system.id, origin, value, previous)
 
 
 def get_cookie(system: System) -> str | None:
@@ -50,12 +48,14 @@ def delete_cookie(system: System) -> None:
     try:
         keyring.delete_password(SERVICE, system.keyring)
     except keyring.errors.PasswordDeleteError:
-        pass
+        return
+    session_log.record(system.id, "sesión borrada")
 
 
-def set_secret(system: System, values: dict[str, str]) -> None:
+def set_secret(system: System, values: dict[str, str], origin: str = "") -> None:
     """Usuario y contraseña o API key de un sistema con auth="secret", como JSON en su entrada del keyring."""
     keyring.set_password(SERVICE, system.keyring, json.dumps(values))
+    session_log.record(system.id, f"credenciales guardadas ({origin or 'sin origen'}) · campos: {', '.join(values)}")
 
 
 def get_secret(system: System) -> dict[str, str] | None:
@@ -80,88 +80,15 @@ def merge_cookie(cookie: str, updates: dict[str, str]) -> str:
 
 
 def refresh_from_response(system: System, cookie: str, set_cookies: dict[str, str]) -> str:
-    """El backend de OS rota cookies en las respuestas (security_authentication siempre; ID-TOKEN, ACCESS-TOKEN y
-    REFRESH-TOKEN al renovar): se guarda la versión nueva para que la sesión siga viva mientras se use.
-
-    Se combina con lo que hay en el keyring AHORA, no con la cookie con que salió el pedido: si otro proceso renovó
-    mientras tanto, volver a escribir su REFRESH-TOKEN viejo dejaría guardado uno que Cognito ya revocó."""
+    """El backend de OS rota ACCESS-TOKEN, REFRESH-TOKEN, etc. en cada respuesta: se guarda la versión nueva
+    para que la sesión siga viva mientras se use, igual que en el navegador."""
     if not set_cookies:
         return cookie
-    current = get_cookie(system) or cookie
-    updated = merge_cookie(current, set_cookies)
-    if updated != current:
+    updated = merge_cookie(cookie, set_cookies)
+    if updated != cookie:
         keyring.set_password(SERVICE, system.keyring, updated)
-        _log_rotation(system, set_cookies)
+        session_log.rotated(system.id, set_cookies)
     return updated
-
-
-# --- sesiones con tokens JWT (Cognito) -------------------------------------------------------------------------
-
-# Cookies que solo cambian cuando la sesión se renueva (security_authentication cambia en cada respuesta).
-TOKEN_COOKIES = ("ID-TOKEN", "ACCESS-TOKEN", "REFRESH-TOKEN")
-
-
-def jwt_exp(token: str | None) -> float | None:
-    """El vencimiento (epoch) de un JWT, leído sin verificar la firma; None si no es un JWT."""
-    try:
-        payload = token.split(".")[1]
-        payload += "=" * (-len(payload) % 4)
-        exp = json.loads(base64.urlsafe_b64decode(payload)).get("exp")
-    except (AttributeError, IndexError, ValueError):
-        return None
-    return float(exp) if isinstance(exp, (int, float)) else None
-
-
-def id_token_exp(cookie: str) -> float | None:
-    return jwt_exp(parse_cookie(cookie).get("ID-TOKEN"))
-
-
-def needs_refresh(cookie: str, margin_s: float = 60) -> bool:
-    """El próximo pedido con esta cookie hará que el servidor renueve la sesión (con el REFRESH-TOKEN)."""
-    exp = id_token_exp(cookie)
-    return exp is not None and exp - time.time() < margin_s
-
-
-def _locks_dir() -> Path:
-    path = config.DATA_DIR / "locks"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
-
-
-@contextlib.contextmanager
-def session_lock(system: System, timeout_s: float = 90) -> Iterator[None]:
-    """Un solo proceso a la vez renueva la sesión de un sistema. Con rotación de refresh tokens, dos pedidos que
-    renuevan con el mismo token dejan a uno con un token revocado."""
-    with open(_locks_dir() / f"{system.keyring}.lock", "w") as handle:
-        deadline = time.monotonic() + timeout_s
-        while True:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() > deadline:
-                    raise TimeoutError(f"otro proceso lleva más de {timeout_s:.0f} s renovando la sesión de {system.id}")
-                time.sleep(0.2)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
-
-
-def _log_rotation(system: System, set_cookies: dict[str, str]) -> None:
-    """Deja constancia de cada renovación de tokens (qué cookies y hasta cuándo), nunca de sus valores."""
-    renewed = [name for name in TOKEN_COOKIES if name in set_cookies]
-    if not renewed:
-        return
-    exp = jwt_exp(set_cookies.get("ID-TOKEN"))
-    until = time.strftime("%Y-%m-%d %H:%M", time.localtime(exp)) if exp else "?"
-    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {system.id} pid={os.getpid()} renovó {','.join(renewed)}; ID-TOKEN hasta {until}\n"
-    try:
-        config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-        with open(config.DATA_DIR / "session-rotations.log", "a") as handle:
-            handle.write(line)
-    except OSError:
-        pass
 
 
 def cookie_names(cookie: str) -> list[str]:
@@ -233,17 +160,19 @@ def db_login_source(source: DbCredentials | None = None, entry: str = MYSQL_KEYR
     return None
 
 
-def set_db_login(user: str, password: str, entry: str = MYSQL_KEYRING) -> None:
+def set_db_login(user: str, password: str, entry: str = MYSQL_KEYRING, origin: str = "") -> None:
     if not user or not password:
         raise ValueError("usuario y contraseña son obligatorios")
     keyring.set_password(SERVICE, entry, json.dumps({"user": user, "password": password}))
+    session_log.record(entry, f"credenciales guardadas ({origin or 'sin origen'}) · usuario y contraseña")
 
 
 def delete_db_login(entry: str = MYSQL_KEYRING) -> None:
     try:
         keyring.delete_password(SERVICE, entry)
     except keyring.errors.PasswordDeleteError:
-        pass
+        return
+    session_log.record(entry, "credenciales borradas")
 
 
 def get_db_login(source: DbCredentials | None = None, entry: str = MYSQL_KEYRING) -> tuple[str, str] | None:

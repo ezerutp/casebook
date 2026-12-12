@@ -86,3 +86,61 @@ def test_missing_repo_is_a_clear_error(install, tmp_path):
     install["info"].write_text(f"mode=copia\nvenv={sys.prefix}\nsource={tmp_path / 'no-existe'}\n")
     with pytest.raises(update.UpdateError, match="no encuentro el repo"):
         update.run(dev=False, out=lambda *_: None)
+
+
+def _release(seed: Path, text: str, subject: str, tag: str) -> None:
+    (seed / "marca.txt").write_text(text)
+    git(seed, "commit", "-qam", subject)
+    git(seed, "commit", "-q", "--allow-empty", "-m", f"versión {tag[1:]}")
+    git(seed, "tag", tag)
+    git(seed, "push", "-q", "--tags", str(seed.parent / "remote.git"), "main")
+
+
+def test_releases_lists_tags_newest_first_with_what_changed(install, monkeypatch):
+    seed = install["seed"]
+    _release(seed, "uno\n", "primera función", "v0.9.0")
+    _release(seed, "dos\n", "arreglo de sesiones", "v0.10.0")
+    git(seed, "tag", "experimento")  # no es una versión: no aparece
+    git(seed, "push", "-q", "--tags", str(seed.parent / "remote.git"))
+    monkeypatch.setattr(update, "_installed_version", lambda python: "0.9.0")
+    lines = []
+
+    assert update.releases(out=lines.append) == 0
+
+    rows = [line for line in lines if "v0." in line and "update" not in line]
+    assert [row.split()[0] for row in rows] == ["v0.10.0", "●"]
+    assert "arreglo de sesiones" in rows[0] and "versión" not in rows[0]
+    assert rows[1].split()[1] == "v0.9.0" and "primera función" in rows[1]
+    assert not any("experimento" in line for line in lines)
+
+
+def test_update_to_a_version_installs_that_tag(install):
+    seed = install["seed"]
+    _release(seed, "vieja\n", "vieja", "v0.9.0")
+    _release(seed, "nueva\n", "nueva", "v0.10.0")
+
+    assert update.run(dev=False, out=lambda *_: None, version="0.9.0") == 0
+
+    assert install["installed"] == ["vieja\n"]
+    assert "built_from=v0.9.0@" in install["info"].read_text()
+
+
+def test_update_to_an_unknown_version_says_which_exist(install):
+    _release(install["seed"], "x\n", "x", "v0.9.0")
+    with pytest.raises(update.UpdateError, match=r"no existe la versión 0\.1\.0.*v0\.9\.0"):
+        update.run(dev=False, out=lambda *_: None, version="0.1.0")
+
+
+def test_update_to_a_version_older_than_the_pack_needs_asks_for_force(install, monkeypatch, tmp_path):
+    _release(install["seed"], "vieja\n", "vieja", "v0.9.0")
+    pack_dir = tmp_path / "pack"
+    pack_dir.mkdir()
+    (pack_dir / "pack.toml").write_text('[pack]\nname = "equipo"\nversion = "2.0.0"\nrequires = ">=0.10.0"\n')
+    monkeypatch.setattr(update.packs, "active", lambda: type("P", (), {"path": pack_dir})())
+
+    with pytest.raises(update.UpdateError, match=r"pide casebook >=0\.10\.0.*--forzar"):
+        update.run(dev=False, out=lambda *_: None, version="0.9.0")
+    assert install["installed"] == []
+
+    assert update.run(dev=False, out=lambda *_: None, version="0.9.0", force=True) == 0
+    assert install["installed"] == ["vieja\n"]

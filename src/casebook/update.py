@@ -2,6 +2,8 @@
 
 - `casebook update`: instala lo que hay en `main` del remoto del repo de origen. Hace `git fetch` y arma el paquete
   desde ese commit en una carpeta temporal: no toca la rama ni los cambios de tu copia de trabajo.
+- `casebook update <versión>`: instala una versión publicada (un tag `vX.Y.Z`), más nueva o más vieja que la
+  actual; sirve para volver a una que funcionaba. `casebook releases` lista las que hay.
 - `casebook update-dev`: instala tu copia de trabajo tal cual está (rama actual y cambios sin commit), para probar
   cambios locales sin pasar a modo --dev.
 
@@ -11,6 +13,7 @@ En modo --dev no hace falta ninguno de los dos: el paquete es editable y los cam
 from __future__ import annotations
 
 import io
+import re
 import subprocess
 import sys
 import tarfile
@@ -18,9 +21,10 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from . import native_host
+from . import native_host, packs
 
 BRANCH = "main"
+_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
 
 class UpdateError(RuntimeError):
@@ -95,7 +99,79 @@ def _refresh_extension(venv: Path, out) -> None:
         out("  extensión de Chrome copiada de nuevo (si cambió, recárgala con ⟳ en chrome://extensions)")
 
 
-def run(dev: bool, out=print) -> int:
+def _tag_key(tag: str) -> tuple[int, ...]:
+    match = _TAG.match(tag)
+    return tuple(int(n) for n in match.groups()) if match else ()
+
+
+def _release_tags(repo: Path) -> list[str]:
+    """Los tags de versión del remoto (vX.Y.Z), del más nuevo al más viejo."""
+    _git(repo, "fetch", "--quiet", "--tags", "--force", "origin")
+    return sorted((t for t in _git(repo, "tag", "--list", "v*").splitlines() if _TAG.match(t)), key=_tag_key,
+                  reverse=True)
+
+
+def _changes(repo: Path, tag: str, previous: str | None) -> list[str]:
+    """Lo que trajo una versión: los asuntos de sus commits, sin los de «versión X» ni los merges."""
+    span = f"{previous}..{tag}" if previous else tag
+    subjects = _git(repo, "log", "--no-merges", "--format=%s", span).splitlines()
+    return [s for s in subjects if not re.match(r"^(versión|version)\s+v?\d", s, re.I)]
+
+
+def releases(limit: int | None = 10, out=print) -> int:
+    """Lista las versiones publicadas: fecha, qué trajo cada una y cuál está instalada."""
+    info = native_host._install_info()
+    repo = _source_repo(info)
+    tags = _release_tags(repo)
+    if not tags:
+        out(f"No hay versiones publicadas (tags vX.Y.Z) en origin de {repo}.")
+        return 0
+    installed = _installed_version(str(Path(info.get("venv") or sys.prefix) / "bin" / "python"))
+    shown = tags if limit is None else tags[:limit]
+    out(f"Versiones de casebook (instalada: {installed}):\n")
+    for i, tag in enumerate(shown):
+        previous = tags[i + 1] if i + 1 < len(tags) else None
+        date = _git(repo, "log", "-1", "--format=%ad", "--date=short", tag)
+        changes = _changes(repo, tag, previous)
+        mark = "●" if tag[1:] == installed else " "
+        head = changes[0] if changes else "sin cambios de código"
+        more = f" (+{len(changes) - 1} más)" if len(changes) > 1 else ""
+        out(f" {mark} {tag:<9} {date}  {head[:90]}{more}")
+    if limit is not None and len(tags) > limit:
+        out(f"\n   … y {len(tags) - limit} más: casebook releases --todas")
+    out("\nPara instalar una: casebook update <versión>   (por ejemplo: casebook update " + tags[0][1:] + ")")
+    return 0
+
+
+def _resolve_tag(repo: Path, version: str) -> str:
+    tag = version if version.startswith("v") else f"v{version}"
+    tags = _release_tags(repo)
+    if tag not in tags:
+        near = ", ".join(tags[:5]) or "ninguna"
+        raise UpdateError(f"no existe la versión {version}. Las últimas: {near} (todas: casebook releases --todas)")
+    return tag
+
+
+def _pack_conflict(tag: str) -> str | None:
+    """Si el pack activo pide una versión más nueva que `tag`, el texto del problema (con ese pack la app no
+    carga sus fuentes)."""
+    pack = packs.active()
+    if pack is None:
+        return None
+    try:
+        import tomllib
+
+        meta = tomllib.loads((Path(pack.path) / "pack.toml").read_text()).get("pack") or {}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+    requires = str(meta.get("requires", "")).strip()
+    if requires.startswith(">=") and packs._version(tag[1:]) < packs._version(requires[2:]):
+        return (f"el pack activo ({meta.get('name', '?')} {meta.get('version', '?')}) pide casebook {requires}: con "
+                f"{tag[1:]} no cargaría sus fuentes")
+    return None
+
+
+def run(dev: bool, out=print, version: str | None = None, force: bool = False) -> int:
     info = native_host._install_info()
     if info.get("mode") == "dev":
         out(f"Estás en modo desarrollo: el paquete es editable desde {info.get('source', 'el repo')} y tus cambios ya "
@@ -108,7 +184,21 @@ def run(dev: bool, out=print) -> int:
         raise UpdateError(f"no encuentro el entorno en {venv}; corre ./install.sh desde el repo")
     before = _installed_version(python)
 
-    if dev:
+    if version:
+        tag = _resolve_tag(repo, version)
+        conflict = _pack_conflict(tag)
+        if conflict and not force:
+            raise UpdateError(f"{conflict}. Instala antes un pack compatible (casebook pack install <zip>) o "
+                              "repite con --forzar")
+        commit = _git(repo, "rev-parse", "--short", f"{tag}^{{commit}}")
+        out(f"Instalando la versión {tag[1:]} ({tag} @ {commit}). Tu rama y tus cambios locales no se tocan.")
+        if conflict:
+            out(f"  aviso: {conflict}")
+        with tempfile.TemporaryDirectory(prefix="casebook-update-") as tmp:
+            _export_ref(repo, tag, Path(tmp))
+            _pip_install(python, Path(tmp), out)
+        built_from = f"{tag}@{commit}"
+    elif dev:
         branch = _git(repo, "rev-parse", "--abbrev-ref", "HEAD")
         commit = _git(repo, "rev-parse", "--short", "HEAD")
         dirty = [line for line in _git(repo, "status", "--porcelain").splitlines() if line]

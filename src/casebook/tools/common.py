@@ -10,7 +10,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from .. import config, guards
-from ..backends.errors import BackendError
+from .. import session_log
+from ..backends.errors import BackendError, SessionExpired
 from ..config import Config
 from ..events import NoActiveSession, Recorder, current_args, current_purpose
 
@@ -50,6 +51,8 @@ def expected_errors(recorder: Recorder, cfg: Config | None = None):
                     recorder.reject(fn.__name__, kwargs, str(exc))
                 raise ToolError(str(exc)) from exc
             except (BackendError, NoActiveSession) as exc:
+                if isinstance(exc, SessionExpired) and not exc.logged:
+                    session_log.rejected(exc.source or f"tool {fn.__name__}", str(exc))
                 raise ToolError(str(exc)) from exc
             finally:
                 current_args.reset(args_token)

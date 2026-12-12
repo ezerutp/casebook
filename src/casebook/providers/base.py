@@ -20,10 +20,6 @@ class Provider:
     label: ClassVar[str] = ""
     auth: ClassVar[str] = "none"  # "browser", "secret", "external" o "none" (ver providers/__init__.py)
     fields: ClassVar[tuple[Field, ...]] = ()
-    # auth="browser": False si la sesión no se puede compartir con el Chrome del usuario (p. ej. Cognito rota el
-    # refresh token: si el navegador y casebook usan el mismo, el que renueva segundo queda revocado). Entonces la
-    # extensión no la entrega y el login es siempre en una ventana aparte, con una sesión propia de casebook.
-    extension_login: ClassVar[bool] = True
 
     def __init__(self, cfg: Config, system: System):
         self.cfg = cfg

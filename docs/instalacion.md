@@ -108,10 +108,13 @@ El instalador no usa sudo y se puede correr de nuevo cuando quieras. Los pasos d
 
 - `casebook update`: hace `git fetch` en el repo de donde instalaste y copia el paquete desde `origin/main`. No
   cambia tu rama ni tus cambios locales.
+- `casebook update <versión>`: instala una versión publicada, más nueva o más vieja que la tuya (por ejemplo
+  `casebook update 0.11.0`). `casebook releases` lista las versiones con su fecha, qué trajo cada una y cuál tienes.
+  Si el pack activo pide una versión más nueva, no la instala salvo con `--forzar`.
 - `casebook update-dev`: copia el paquete desde tu copia de trabajo tal como está (rama actual y cambios sin commit),
   para probar tus cambios sin pasar a modo desarrollo.
 
-Los dos vuelven a copiar la extensión de Chrome si está registrada. Después reinicia Claude Code (o reconecta el MCP
+Todos vuelven a copiar la extensión de Chrome si está registrada. Después reinicia Claude Code (o reconecta el MCP
 con `/mcp`) y recarga el visor. No abren el asistente: para cambiar agentes, skills o el pack, `./install.sh`.
 En modo desarrollo no hacen falta: el paquete es editable y basta `git pull`.
 

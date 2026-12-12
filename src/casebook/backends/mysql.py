@@ -97,7 +97,8 @@ class MySQLClient:
         if not login:
             raise SessionExpired(
                 f"no hay credenciales de la base en {credentials.describe_source(source, self.login)}. Pídele al "
-                f"usuario que {source.hint} (o `casebook login {self.login}` para guardarlas en el keyring)"
+                f"usuario que {source.hint} (o `casebook login {self.login}` para guardarlas en el keyring)",
+                source=self.login,
             )
         user, password = login
         port = self.tunnel.ensure()
@@ -118,7 +119,8 @@ class MySQLClient:
                 raise SessionExpired(
                     f"la base rechazó las credenciales de "
                     f"{credentials.db_login_source(source, self.keyring_entry, self.login)}. Pídele al usuario "
-                    f"que las actualice: {source.hint}"
+                    f"que las actualice: {source.hint}",
+                    source=self.login,
                 ) from exc
             raise BackendError(f"no se pudo conectar a la base: {exc}") from exc
         try:

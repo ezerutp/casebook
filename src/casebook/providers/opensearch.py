@@ -29,8 +29,6 @@ class DashboardsProxy(Provider):
     name = "dashboards-proxy"
     label = "OpenSearch Dashboards (consola, por túnel SSH)"
     auth = "browser"
-    # Dashboards con Cognito rota el refresh token: casebook necesita su propia sesión, no la de tu Chrome.
-    extension_login = False
     fields = (
         Field("domain", "Dominio del cluster", required=True, help="va en SNI y en Host; el certificado se verifica"),
         Field("tunnel_port", "Puerto local del túnel", int, required=True, help="el LocalForward del host de ssh"),
@@ -141,7 +139,8 @@ class DirectClient:
             return {}, None
         secret = credentials.get_secret(self.system)
         if not secret:
-            raise SessionExpired(f"no hay credenciales guardadas para {self.env}. Corre `casebook login {self.system.id}`")
+            raise SessionExpired(f"no hay credenciales guardadas para {self.env}. Corre `casebook login {self.system.id}`",
+                                 source=self.system.id)
         if kind == "api-key":
             return {"authorization": f"ApiKey {secret.get('api_key', '')}"}, None
         return {}, (secret.get("user", ""), secret.get("password", ""))
@@ -169,7 +168,8 @@ class DirectClient:
         if resp.status_code in (401, 403):
             raise SessionExpired(
                 f"OpenSearch {self.env} rechazó las credenciales (HTTP {resp.status_code}). "
-                f"Corre `casebook login {self.system.id}`"
+                f"Corre `casebook login {self.system.id}`",
+                source=self.system.id,
             )
         try:
             data = resp.json()

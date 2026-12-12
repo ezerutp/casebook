@@ -15,7 +15,7 @@ from urllib.parse import quote
 import anyio
 import httpx
 
-from .. import credentials, systems
+from .. import credentials, session_log, systems
 from ..config import Config
 from ..doctor import set_cookies
 from . import os_tunnel
@@ -58,31 +58,28 @@ class OpenSearchClient:
     async def request(self, method: str, path: str, body: dict | None = None, timeout: float = 60) -> Any:
         cookie = credentials.get_cookie(self.system)
         if not cookie:
-            raise SessionExpired(f"no hay sesión guardada para {self.env}. Corre `casebook login {self.system.id}`")
+            raise SessionExpired(f"no hay sesión guardada para {self.env}. Corre `casebook login {self.system.id}`",
+                                 source=self.system.id)
         # Si hace rato que no se usa, se prueba el túnel antes (un handshake): un túnel colgado se repara ya,
         # en vez de esperar el timeout de la consulta.
         if time.monotonic() - _last_ok.get(self.env, 0) > TUNNEL_RECHECK_S:
             await self._ensure_tunnel()
-        if not credentials.needs_refresh(cookie):
-            resp = await self._send(method, path, body, cookie, timeout)
-        else:
-            # Este pedido renueva la sesión: uno a la vez entre consultas y procesos, y con la cookie que haya en el
-            # keyring al entrar (otro pudo haberla renovado ya). Con rotación, renovar dos veces con el mismo
-            # REFRESH-TOKEN deja revocada la sesión.
-            lock = credentials.session_lock(self.system)
-            try:
-                await anyio.to_thread.run_sync(lock.__enter__)
-            except TimeoutError as exc:
-                raise BackendError(str(exc)) from exc
-            try:
-                cookie = credentials.get_cookie(self.system) or cookie
-                resp = await self._send(method, path, body, cookie, timeout)
-            finally:
-                lock.__exit__(None, None, None)
+        try:
+            resp = await self._post(method, path, body, cookie, timeout)
+        except _TunnelProblem:
+            await self._ensure_tunnel()
+            resp = await self._post(method, path, body, cookie, timeout)  # un solo reintento
+        _last_ok[self.env] = time.monotonic()
+
+        credentials.refresh_from_response(self.system, cookie, set_cookies(resp))
         if _session_rejected(resp):
+            reason = session_log.http_reason(resp)
+            session_log.rejected(self.system.id, reason, cookie)
             raise SessionExpired(
-                f"la sesión de OpenSearch {self.env} venció o fue revocada (HTTP {resp.status_code}). Corre "
-                f"`casebook login {self.system.id}`: abre una ventana de Chrome aparte, con una sesión solo de casebook"
+                f"la sesión de OpenSearch {self.env} venció o fue revocada ({reason}). Haz login en Dashboards y "
+                f"corre `casebook login {self.system.id}`",
+                source=self.system.id,
+                logged=True,
             )
         try:
             data = resp.json()
@@ -91,17 +88,6 @@ class OpenSearchClient:
         if resp.status_code >= 400:
             raise OpenSearchError(resp.status_code, data)
         return data
-
-    async def _send(self, method: str, path: str, body: dict | None, cookie: str, timeout: float) -> httpx.Response:
-        """Un pedido (con un reintento si el túnel falló) y la cookie que devuelva el servidor, guardada."""
-        try:
-            resp = await self._post(method, path, body, cookie, timeout)
-        except _TunnelProblem:
-            await self._ensure_tunnel()
-            resp = await self._post(method, path, body, cookie, timeout)  # un solo reintento
-        _last_ok[self.env] = time.monotonic()
-        credentials.refresh_from_response(self.system, cookie, set_cookies(resp))
-        return resp
 
     async def _post(self, method: str, path: str, body: dict | None, cookie: str, timeout: float) -> httpx.Response:
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -143,9 +129,8 @@ class _TunnelProblem(Exception):
 
 
 def _session_rejected(resp: httpx.Response) -> bool:
-    """La sesión no sirve: 401, la redirección al login de Cognito, o el 403 en HTML con que responde el dominio
-    cuando el ID-TOKEN no vale (p. ej. el refresh token fue revocado). Un 403 en JSON es de OpenSearch (permisos
-    sobre un índice) y no tiene que ver con la sesión."""
+    """La sesión no sirve: 401, la redirección al login, o el 403 en HTML con que responde Dashboards cuando sus
+    tokens no valen (p. ej. revocados). Un 403 en JSON es de OpenSearch (permisos sobre un índice), no de la sesión."""
     if resp.status_code == 401 or resp.is_redirect:
         return True
     return resp.status_code == 403 and "json" not in resp.headers.get("content-type", "")

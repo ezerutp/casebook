@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from . import config, credentials, systems
+from . import config, credentials, session_log, systems
 from .backends import os_tunnel
 from .config import Config
 
@@ -99,34 +99,22 @@ def check_opensearch(cfg: Config, env: str, heal: bool = True) -> list[Check]:
 
     progress("revisando la sesión…")
     url = f"https://127.0.0.1:{target.tunnel_port}/_dashboards/api/v1/configuration/account"
-
-    def probe(cookie: str) -> httpx.Response:
+    try:
         with httpx.Client(timeout=15) as client:
             resp = client.get(
                 url, headers={"host": target.domain, "cookie": cookie}, extensions={"sni_hostname": target.domain}
             )
-        credentials.refresh_from_response(system, cookie, set_cookies(resp))
-        return resp
-
-    try:
-        if credentials.needs_refresh(cookie):
-            # Este chequeo renueva la sesión: con el lock y la cookie al día, como las consultas.
-            with credentials.session_lock(system):
-                resp = probe(credentials.get_cookie(system) or cookie)
-        else:
-            resp = probe(cookie)
     except httpx.TimeoutException:
         checks.append(Check(name, FAIL, f"OpenSearch no respondió a tiempo por el túnel `{target.ssh_host}`; corre `casebook doctor` de nuevo"))
         return checks
     except httpx.HTTPError as exc:
         checks.append(Check(name, FAIL, f"error de conexión: {exc}"))
         return checks
-    except TimeoutError as exc:
-        checks.append(Check(name, WARN, str(exc)))
-        return checks
+    credentials.refresh_from_response(system, cookie, set_cookies(resp))
     status, detail = session_status(resp)
     if status != OK:
-        detail += f". Corre `casebook login {system.id}` (abre una ventana de Chrome aparte)"
+        session_log.rejected(system.id, f"chequeo de doctor · {session_log.http_reason(resp)}", cookie)
+        detail += f". Haz login en Dashboards y corre `casebook login {system.id}`"
     checks.append(Check(name, status, detail))
     return checks
 
@@ -173,7 +161,9 @@ def check_system(cfg: Config, system, heal: bool = True) -> list[Check]:
     if provider is None:
         return [Check(system.check, FAIL, systems.missing_provider_message(system))]
     try:
-        return provider.doctor_checks(heal)
+        results = provider.doctor_checks(heal)
+        _log_health(system, results)
+        return results
     except Exception as exc:  # un sistema roto no tumba el chequeo de los demás (ni el POST del visor)
         import keyring.errors
 
@@ -182,6 +172,12 @@ def check_system(cfg: Config, system, heal: bool = True) -> list[Check]:
                           "llega al llavero del sistema. Si lo lanzó otra app (p. ej. Codex), revisa que herede "
                           "DBUS_SESSION_BUS_ADDRESS")]
         return [Check(system.check, FAIL, f"el chequeo falló: {exc.__class__.__name__}: {exc}")]
+
+
+def _log_health(system, results: list[Check]) -> None:
+    """A la bitácora de sesiones, solo si el sistema pasó de funcionar a fallar o al revés."""
+    failing = [c.detail for c in results if c.status == FAIL]
+    session_log.health(system.id, not failing, " · ".join(failing) or " · ".join(c.detail for c in results))
 
 
 def run(cfg: Config, heal: bool = True) -> list[Check]:

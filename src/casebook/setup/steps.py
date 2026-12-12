@@ -649,7 +649,7 @@ def sessions() -> list[dict]:
             result = login.browser_target(cfg, system).check(saved)
             if result.ok:
                 if result.cookie and result.cookie != saved:
-                    credentials.set_cookie(system, result.cookie)
+                    credentials.set_cookie(system, result.cookie, origin="revalidada por el asistente")
                 # La primera línea (de quién es la sesión) en la tarjeta; el presupuesto y demás, aparte.
                 status, detail = "ok", result.info[0] if result.info else "sesión vigente"
                 extra = ". ".join(result.info[1:])
@@ -675,12 +675,6 @@ def card_example() -> str:
 def login_systems() -> list[systems.System]:
     """Los sistemas que se inician con el navegador, en el orden de config.toml."""
     return systems.browser_systems(config.load())
-
-
-def extension_login(system_id: str) -> bool:
-    """La sesión de este sistema la entrega la extensión; si no, el login abre una ventana aparte."""
-    cfg = config.load()
-    return systems.extension_login(systems.get(cfg, system_id))
 
 
 def login(system_id: str, timeout_s: int = 300, **kwargs) -> int:
