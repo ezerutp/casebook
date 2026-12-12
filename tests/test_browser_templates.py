@@ -282,3 +282,53 @@ def test_consola_e_indigo_en_caliente_ida_y_vuelta(open_page, viewer):
     page.keyboard.press("Control+k")
     page.locator("#palette").wait_for(state="visible")
     assert page.errors == []
+
+
+def test_indigo_en_el_celular_casos_caso_consulta_y_loop(open_page, viewer):
+    """A tiene versión mobile: Casos → Caso → Consulta salen de la dirección (el «atrás» vuelve un paso) y el loop de
+    revisión se ve y se cambia en el caso."""
+    viewer.store.review.initialize(viewer.ids["current"], False, 2)
+    choose(viewer, "indigo")
+    page = open_page("/#/sessions", viewport=MOBILE)
+    mounted(page, "indigo")
+    page.locator(".ix-cases").wait_for(state="visible")
+    assert page.locator(".ix-main").is_hidden() and page.locator(".ix-rail .ix-nav-label").first.is_visible()
+    page.locator(f".ix-case-item[href='#/sessions/{viewer.ids['current']}']").click()
+    page.locator("#ix-timeline > .query").first.wait_for()
+    assert page.locator(".ix").get_attribute("data-mscreen") == "case"
+    assert page.locator("#ix-timeline > .query:not(.folded)").count() == 0  # en el caso, todas en una línea
+    loop = page.locator(".ix-loop button[role='switch']")
+    loop.wait_for(state="visible")
+    loop.click()
+    page.wait_for_function("document.querySelector('.ix-loop button').getAttribute('aria-checked') === 'true'")
+    query = page.locator("#ix-timeline > .query").first
+    key = query.get_attribute("data-key")
+    query.click()
+    page.wait_for_function(f"location.hash.endsWith('/{key}')")
+    page.wait_for_function("document.querySelector('.ix').dataset.mscreen === 'query'")
+    assert page.locator(f"#ix-timeline > .query[data-key='{key}']").is_visible()
+    assert page.locator(f"#ix-timeline > .query[data-key='{key}'] .card-actions").is_visible()
+    page.go_back()
+    page.wait_for_function("document.querySelector('.ix').dataset.mscreen === 'case'")
+    page.go_back()
+    page.wait_for_function("document.querySelector('.ix').dataset.mscreen === 'cases'")
+    assert page.errors == []
+
+
+def test_indigo_en_el_celular_respuesta_y_remoto(open_page, viewer):
+    """La respuesta entera se abre como hoja sobre el caso y Remoto (como Slack y Conexiones) está en la cabecera de
+    Casos, aunque el rail del escritorio no se vea."""
+    choose(viewer, "indigo")
+    page = open_page(f"/#/sessions/{viewer.ids['current']}", viewport=MOBILE)
+    mounted(page, "indigo")
+    page.locator(".ix-m-answer").wait_for(state="visible")
+    page.locator(".ix-ma-head").click()
+    page.locator("#ix-answer").wait_for(state="visible")
+    page.locator(".ix-sheet-close").click()
+    page.locator("#ix-answer").wait_for(state="hidden")
+    page.locator(".ix-m-back").click()
+    page.locator(".ix-cases").wait_for(state="visible")
+    page.locator(".ix-m-pop[data-for='ix-remote']").click()
+    page.locator("#ix-remote-pop").wait_for(state="visible")
+    assert page.locator("#ix-remote-start, #ix-remote-stop").filter(visible=True).count() == 1
+    assert page.errors == []

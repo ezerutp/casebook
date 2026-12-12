@@ -4,7 +4,7 @@
   "description": "El caso primero: lista de casos por día, el progreso del caso y la respuesta siempre a la vista.",
   "engine": 1,
   "modes": ["dark", "light"],
-  "mobile": false,
+  "mobile": true,
   "css": ["palettes.css", "layout.css"],
   "js": ["template.js"],
   "themeColor": { "dark": "#0e1016", "light": "#f5f6fa" }

@@ -10,19 +10,25 @@
   const MARKUP = `<div class="ix">
   <nav class="ix-rail" aria-label="Secciones">
     <a class="ix-logo" href="#/sessions" aria-label="casebook · casos">cb</a>
-    <a class="ix-nav" href="#/sessions" data-view="sessions" data-tip="Casos" data-tip-place="right" aria-label="Casos"><span data-icon="sessions"></span></a>
-    <a class="ix-nav" href="#/knowledge" data-view="knowledge" data-cap="knowledge" data-tip="Conocimiento" data-tip-place="right" aria-label="Conocimiento"><span data-icon="db"></span></a>
-    <a class="ix-nav" href="#/skills" data-view="skills" data-cap="skills" data-tip="Skills" data-tip-place="right" aria-label="Skills"><span data-icon="skills"></span><span class="ix-badge" id="skills-badge" hidden></span></a>
+    <a class="ix-nav" href="#/sessions" data-view="sessions" data-tip="Casos" data-tip-place="right" aria-label="Casos"><span data-icon="sessions"></span><span class="ix-nav-label" aria-hidden="true">Sesiones</span></a>
+    <a class="ix-nav" href="#/knowledge" data-view="knowledge" data-cap="knowledge" data-tip="Conocimiento" data-tip-place="right" aria-label="Conocimiento"><span data-icon="db"></span><span class="ix-nav-label" aria-hidden="true">Conocimiento</span></a>
+    <a class="ix-nav" href="#/skills" data-view="skills" data-cap="skills" data-tip="Skills" data-tip-place="right" aria-label="Skills"><span data-icon="skills"></span><span class="ix-nav-label" aria-hidden="true">Skills</span><span class="ix-badge" id="skills-badge" hidden></span></a>
     <span class="grow"></span>
     <button class="ix-nav ix-status" id="ix-slack" data-cap="slack" aria-expanded="false" aria-controls="ix-slack-pop" data-tip-place="right" aria-label="Slack" hidden><span data-icon="slack"></span><span class="ix-dot"></span></button>
     <button class="ix-nav ix-status" id="ix-conns" data-cap="connections" aria-expanded="false" aria-controls="ix-conn-pop" data-tip-place="right" aria-label="Conexiones"><span data-icon="health"></span><span class="ix-dot"></span></button>
     <button class="ix-nav ix-status" id="ix-remote" data-cap="remote" aria-expanded="false" aria-controls="ix-remote-pop" data-tip-place="right" aria-label="Visor remoto"><span data-icon="external"></span><span class="ix-dot"></span></button>
-    <a class="ix-nav" href="#/settings" data-view="settings" data-cap="settings" data-tip="Ajustes" data-tip-place="right" aria-label="Ajustes"><span data-icon="settings"></span></a>
+    <a class="ix-nav" href="#/settings" data-view="settings" data-cap="settings" data-tip="Ajustes" data-tip-place="right" aria-label="Ajustes"><span data-icon="settings"></span><span class="ix-nav-label" aria-hidden="true">Ajustes</span></a>
   </nav>
 
   <aside class="ix-cases" aria-labelledby="ix-cases-title">
     <div class="ix-cases-head">
+      <span class="ix-m-logo" aria-hidden="true">cb</span>
       <h2 id="ix-cases-title">Casos</h2>
+      <span class="ix-m-status">
+        <button class="ix-m-pop" data-for="ix-slack" aria-label="Slack" hidden><span data-icon="slack"></span><span class="ix-dot"></span></button>
+        <button class="ix-m-pop" data-for="ix-conns" aria-label="Conexiones"><span data-icon="health"></span><span class="ix-dot"></span></button>
+        <button class="ix-m-pop" data-for="ix-remote" aria-label="Visor remoto"><span data-icon="external"></span><span class="ix-dot"></span></button>
+      </span>
       <button class="ix-chip-btn" id="ix-guide" data-cap="guide" data-tip="La guía recorre el visor con un caso de ejemplo (en Consola)">Guía</button>
     </div>
     <button class="ix-search" id="ix-search" aria-haspopup="dialog" aria-controls="palette"><span data-icon="os"></span><span class="ix-search-text">Buscar en todo…</span><kbd class="ix-key">⌘K</kbd></button>
@@ -47,7 +53,8 @@
   </main>
 
   <aside class="ix-answer" id="ix-answer" aria-labelledby="ix-answer-title">
-    <h2 id="ix-answer-title">Respuesta del caso</h2>
+    <div class="ix-answer-head"><h2 id="ix-answer-title">Respuesta del caso</h2>
+      <button class="icon-btn ix-sheet-close" aria-label="Cerrar"><span data-icon="close"></span></button></div>
     <div class="ix-tabs" role="tablist" aria-label="Respuesta del caso">
       <button role="tab" data-tab="conclusion" aria-selected="true">Conclusión</button>
       <button role="tab" data-tab="draft" aria-selected="false">Borrador</button>
@@ -100,7 +107,7 @@
   const ui = {
     root: null,
     filter: "all",       // filtro de la línea de tiempo: all, os, cw, db, note, mine, err
-    hideEmpty: false,    // «Ocultar vacías»: filtros sin nada
+    hideEmpty: true,     // «Ocultar vacías»: filtros sin nada (así lo trae el diseño)
     open: null,          // la consulta desplegada (las demás quedan en una línea)
     tab: "conclusion",   // pestaña de «Respuesta del caso»
     health: null,
@@ -110,12 +117,31 @@
     modal: null,
   };
 
+  // Mobile (debajo de 760 px): tres pantallas que salen de la dirección, como en Consola. #/sessions es Casos,
+  // #/sessions/<id> el caso y #/sessions/<id>/<clave> la consulta; así el «atrás» del teléfono vuelve un paso.
+  const mobileQuery = window.matchMedia("(max-width: 760px)");
+  const isMobile = () => mobileQuery.matches;
+  const screen = () => ui.root?.querySelector(".ix")?.dataset.mscreen;
+
   const currentSession = () => S().sessions.find((x) => x.id === S().current) || null;
   const currentView = () => router.current().view;
   const origin = (s) => selectors.sessionOrigin(s, S().meta.card_prefix);
   const running = (s) => s.id === S().analyzingSession || (s.id === S().current && model.totals(S().session).running > 0);
 
   // --- lista de casos ------------------------------------------------------------------------------------------
+
+  // Hasta qué paso llegó (0 Investigando … 4 Revisión hecha). De la abierta se sabe todo; de las otras, solo el loop.
+  function reachedOf(entry) {
+    const loop = entry.loop;
+    if (loop?.status === "completed" && loop.current) return 4;
+    if (loop && ["reviewing", "pending", "stopping"].includes(loop.status)) return 3;
+    if (entry.id !== S().current) return null;
+    const s = S().session;
+    if (s.draft) return 2;
+    const conc = model.conclusion(s);
+    return conc && (conc.kind === "provisional" || conc.kind === "final") ? 1 : 0;
+  }
+  const STEPS = ["Investigando", "Conclusión", "Borrador", "Revisión"];
 
   // En curso / Revisión / Cerrado / Con errores; en la abierta, también Borrador listo.
   function caseState(s) {
@@ -177,7 +203,7 @@
       if (s.id === S().current) a.setAttribute("aria-current", "page");
       if (s.id === S().analyzingSession) a.classList.add("analyzing");
       a.innerHTML = `<span class="ix-ci-top"><span class="ix-ci-card"></span><span class="ix-pill"></span></span>
-        <span class="ix-ci-name"></span><span class="ix-ci-sub"></span>`;
+        <span class="ix-ci-name"></span><span class="ix-ci-sub"></span><span class="ix-ci-bar" aria-hidden="true"><i></i><i></i><i></i><i></i></span>`;
       const top = s.card || (s.slack ? "#slack" : `#${s.id}`);
       $(".ix-ci-card", a).textContent = top;
       const st = caseState(s);
@@ -190,6 +216,10 @@
       $(".ix-ci-name", a).textContent = s.name !== top ? s.name : "";
       const kind = origin(s) === "slack" ? "Slack · " : "";
       $(".ix-ci-sub", a).textContent = `${kind}${s.events} ${s.events === 1 ? "evento" : "eventos"} · ${relTime(s.last_event_at || s.created_at)}`;
+      const reached = reachedOf(s);
+      const bar = $(".ix-ci-bar", a);
+      bar.hidden = reached == null;
+      [...bar.children].forEach((seg, i) => (seg.dataset.state = i < reached ? "done" : i === reached ? "now" : "todo"));
       parts.push(a);
     }
     if (!shown.length) parts.push(Object.assign(document.createElement("p"), { className: "ix-empty",
@@ -234,7 +264,8 @@
       renderAnswer();
       return;
     }
-    box.innerHTML = `<header class="ix-head">
+    box.innerHTML = `<nav class="ix-m-nav"><a class="ix-m-back" href="#/sessions"><span data-icon="chevron"></span><span class="ix-m-back-label">Casos</span></a></nav>
+      <header class="ix-head">
         <div class="ix-head-main">
           <h1><span class="ix-title"></span><span class="ix-pill ix-state"></span></h1>
           <p class="ix-sub"></p>
@@ -246,9 +277,24 @@
         </div>
       </header>
       <ol class="ix-progress" aria-label="Progreso del caso"></ol>
+      <p class="ix-progress-note"></p>
+      <section class="ix-m-answer" aria-label="Respuesta del caso">
+        <button class="ix-ma-head"><span class="ix-ma-label"></span><span class="ix-ma-count"></span><span data-icon="chevron"></span></button>
+        <p class="ix-ma-text"></p>
+        <div class="ix-ma-actions">
+          <button class="primary copy-draft" data-target="jira"><span data-icon="copy"></span>Copiar a Jira</button>
+          <button class="copy-draft" data-target="slack"><span data-icon="slack"></span>Slack</button>
+        </div>
+      </section>
       <div class="ix-filters" role="group" aria-label="Filtrar la línea de tiempo"></div>
       <ol class="ix-timeline" id="ix-timeline" aria-label="Línea de tiempo"></ol>
-      <p class="ix-empty" id="ix-filtered-empty" hidden>Nada con este filtro.</p>`;
+      <p class="ix-empty" id="ix-filtered-empty" hidden>Nada con este filtro.</p>
+      <div class="ix-m-actions"><button class="primary ix-m-new"><span data-icon="plus"></span>Consulta</button></div>`;
+    fillIcons(box);
+    $(".ix-m-new", box).addEventListener("click", () => casebook.ui.manualEditor?.openNew());
+    $(".ix-ma-head", box).addEventListener("click", () => openSheet(true));
+    box.querySelectorAll(".ix-m-answer .copy-draft").forEach((b) => b.addEventListener("click", copyAnswer));
+    setScreen();
     $("#ix-new").addEventListener("click", () => casebook.ui.manualEditor?.openNew());
     $("#ix-copy-md").addEventListener("click", async (e) => {
       await navigator.clipboard.writeText(await actions.exportMarkdown(id));
@@ -287,17 +333,16 @@
   function renderProgress() {
     const box = $(".ix-progress");
     if (!box) return;
-    const s = S().session;
-    const loop = currentSession()?.loop;
-    const conc = model.conclusion(s);
-    const finished = conc && (conc.kind === "provisional" || conc.kind === "final");
-    let reached = 0;
-    if (finished) reached = 1;
-    if (s.draft) reached = 2;
-    if (loop && ["reviewing", "pending", "stopping"].includes(loop.status)) reached = 3;
-    if (loop && loop.status === "completed" && loop.current) reached = 4;
-    const steps = ["Investigando", "Conclusión", "Borrador", "Revisión"];
-    box.replaceChildren(...steps.map((label, i) => {
+    const reached = reachedOf(currentSession());
+    const note = $(".ix-progress-note");
+    if (note) {
+      const from = reached > 0 ? `${ICONS.ok}<span></span> → ` : "";
+      note.innerHTML = `<span class="ix-pn-steps">${from}<b></b></span><span class="ix-pn-count"></span>`;
+      if (reached > 0) $(".ix-pn-steps span", note).textContent = STEPS[Math.min(reached, 4) - 1];
+      $(".ix-pn-steps b", note).textContent = reached >= 4 ? "Revisión hecha" : STEPS[reached];
+      $(".ix-pn-count", note).textContent = `paso ${Math.min(reached + 1, 4)} de 4`;
+    }
+    box.replaceChildren(...STEPS.map((label, i) => {
       const li = document.createElement("li");
       li.dataset.state = i < reached ? "done" : i === reached ? "now" : "todo";
       li.innerHTML = `<span class="ix-step-mark" aria-hidden="true"></span><span class="ix-step-label"></span>`;
@@ -363,7 +408,8 @@
     const buttons = FILTERS.map((f) => {
       const n = f.kind === "all" ? items.length : items.filter((el) => matches(el, f.kind)).length;
       if (f.optional && !n) return null;
-      if (ui.hideEmpty && !n && f.kind !== "all" && f.kind !== ui.filter) return null;
+      // «Todo» y «Tuyas» siempre: «Tuyas» es la entrada a las consultas propias y fijadas, aunque aún no haya.
+      if (ui.hideEmpty && !n && f.kind !== "all" && f.kind !== "mine" && f.kind !== ui.filter) return null;
       const b = document.createElement("button");
       b.className = "ix-filter";
       b.dataset.kind = f.kind;
@@ -380,7 +426,7 @@
     const hide = document.createElement("button");
     hide.className = "ix-hide-empty";
     hide.setAttribute("aria-pressed", String(ui.hideEmpty));
-    hide.textContent = ui.hideEmpty ? "Mostrar todos" : "Ocultar vacías";
+    hide.textContent = ui.hideEmpty ? "Ocultar vacías ✓" : "Ocultar vacías";
     hide.addEventListener("click", () => {
       ui.hideEmpty = !ui.hideEmpty;
       renderFilters();
@@ -400,10 +446,11 @@
     renderFilters();
   }
 
-  // Una consulta se ve en una línea; la elegida, entera (el detalle se abre en el lugar).
+  // Una consulta se ve en una línea; la elegida, entera (el detalle se abre en el lugar). En el celular el caso las
+  // muestra todas plegadas y la elegida se ve en su propia pantalla.
   function fold(el) {
     if (!el.classList.contains("query")) return;
-    const open = el.dataset.key === ui.open;
+    const open = el.dataset.key === ui.open && (!isMobile() || screen() === "query");
     el.classList.toggle("folded", !open);
     el.setAttribute("aria-expanded", String(open));
   }
@@ -416,10 +463,10 @@
       // Clic en la línea de una consulta plegada: se despliega (los botones de adentro hacen lo suyo).
       el.addEventListener("click", (e) => {
         if (!el.classList.contains("folded") || e.target.closest("button, a, input")) return;
-        focusCard(el.dataset.key);
+        openQuery(el.dataset.key);
       });
       el.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && el.classList.contains("folded") && e.target === el) focusCard(el.dataset.key);
+        if (e.key === "Enter" && el.classList.contains("folded") && e.target === el) openQuery(el.dataset.key);
       });
     }
     if (el.classList.contains("slack")) el.dataset.kind = "slack";
@@ -430,6 +477,11 @@
       el.hidden = !matches(el, ui.filter);
       renderFilters();
     }
+  }
+
+  function openQuery(key) {
+    if (isMobile()) router.go({ session: S().current, card: key });
+    else focusCard(key);
   }
 
   // Ir a una tarjeta: se despliega (si es consulta), se elige en la dirección y se trae a la vista.
@@ -449,7 +501,8 @@
     el.classList.add("selected");
     store.set("selected", key);
     if (S().current != null) router.replace({ session: S().current, card: key });
-    el.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    if (isMobile() && screen() === "query") $(".ix-main").scrollTop = 0;
+    else el.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
 
   // --- respuesta del caso ----------------------------------------------------------------------------------------
@@ -529,6 +582,28 @@
     $(".ix-draft-text", d).textContent = draft ? draft.text : conc ? "Sin borrador, los botones copian la conclusión." : "";
     d.querySelectorAll(".copy-draft").forEach((b) => (b.disabled = !draft && !conc));
     $("#ix-draft-full").textContent = draft ? draft.text : "Todavía no hay borrador.";
+    const m = $(".ix-m-answer");
+    if (m) {
+      m.hidden = !conc && !draft;
+      $(".ix-ma-label", m).textContent = conc ? $(".ix-label", box).textContent : "Borrador";
+      const counts = [];
+      if (pending.length) counts.push(`${pending.filter((p) => !p.done).length} pendientes`);
+      counts.push(`${s.sources.size} ${s.sources.size === 1 ? "fuente" : "fuentes"}`);
+      $(".ix-ma-count", m).textContent = counts.join(" · ");
+      const shown = conc ? conc.text.replace(/\n*(#+\s*)?\**pendientes\**[\s\S]*$/i, "").trim() || conc.text : draft.text;
+      $(".ix-ma-text", m).textContent = shown;
+    }
+  }
+
+  function copyAnswer(e) {
+    const s = S().session;
+    const text = s.draft?.text || answerOf(s)?.text;
+    if (text) copyDraft(e.currentTarget, text);
+  }
+
+  // En el celular la respuesta entera (pestañas, pendientes, fuentes, borrador) se abre como hoja sobre el caso.
+  function openSheet(open) {
+    ui.root.querySelector(".ix").dataset.sheet = open ? "answer" : "";
   }
 
   function setTab(tab) {
@@ -575,6 +650,7 @@
     btn.dataset.state = !items.length ? "unknown" : fail ? "fail" : warn ? "warn" : "ok";
     btn.dataset.tip = !items.length ? "Conexiones sin revisar" : fail ? `Conexiones: ${fail} con falla` : warn ? `Conexiones: ${warn} con aviso` : "Conexiones ok";
     $("#ix-conn-when").textContent = h ? `revisado ${relTime(h.ts)}` : "";
+    syncStatus();
     if (typeof settingsView !== "undefined" && settingsView) settingsView.onHealth(h);
   }
 
@@ -601,8 +677,12 @@
     return rechecking;
   }
 
+  let remoteBusy = false; // encendiendo: un refresco a mitad de camino no pisa el «Encendiendo…» ni el error
+
   async function refreshRemote() {
+    if (remoteBusy) return;
     const fresh = await actions.remote(S().current);
+    if (remoteBusy) return;
     ui.remote = fresh && !fresh.active && !fresh.error && ui.remote?.error ? { ...fresh, error: ui.remote.error } : fresh;
     renderRemote();
   }
@@ -618,6 +698,7 @@
     const on = !!st?.active;
     $("#ix-remote-link").hidden = $("#ix-remote-warn").hidden = $("#ix-remote-copy").hidden = $("#ix-remote-stop").hidden = !on;
     $("#ix-remote-start").hidden = on || !st;
+    syncStatus();
     if (on) {
       $("#ix-remote-link code").textContent = st.link;
       $("#ix-remote-warn").textContent = `Solo abre desde los dispositivos de Tailscale de ${st.login}, hasta que lo apagues.`;
@@ -627,8 +708,10 @@
   async function startRemote() {
     const btn = $("#ix-remote-start");
     btn.disabled = true;
+    remoteBusy = true;
     $("#ix-remote-status").textContent = "Encendiendo Tailscale Serve…";
     const r = await actions.remoteStart(S().current).catch(() => null);
+    remoteBusy = false;
     btn.disabled = false;
     ui.remote = !r ? { active: false, error: "el visor no respondió" } : !r.ok ? { active: false, error: await errorText(r) } : await r.json();
     renderRemote();
@@ -650,6 +733,7 @@
     btn.dataset.state = st.analyzing ? "run" : failing ? "fail" : st.enabled ? "ok" : "off";
     btn.dataset.tip = st.analyzing ? "Slack: analizando…" : failing ? "Slack: con problemas"
       : st.enabled ? `Slack: vigilando · ${st.today}/${st.max_per_day} análisis hoy` : "Slack: vigilancia apagada";
+    syncStatus();
   }
 
   // Los popovers del rail se abren a su derecha, alineados con el botón por abajo.
@@ -657,8 +741,42 @@
     popovers.toggle(pop, button);
     if (!popovers.isOpen(pop)) return;
     const r = button.getBoundingClientRect();
+    if (isMobile()) {
+      pop.style.left = "8px";
+      pop.style.top = `${r.bottom + 8}px`;
+      pop.style.bottom = "auto";
+      return;
+    }
+    pop.style.top = "auto";
     pop.style.left = `${r.right + 10}px`;
     pop.style.bottom = `${Math.max(8, window.innerHeight - r.bottom)}px`;
+  }
+
+  // Los íconos de estado de la cabecera de Casos (celular) copian el estado de los del rail.
+  function syncStatus() {
+    ui.root?.querySelectorAll(".ix-m-pop").forEach((b) => {
+      const src = $(`#${b.dataset.for}`);
+      b.hidden = src.hidden;
+      b.dataset.state = src.dataset.state || "";
+      if (src.dataset.tip) b.dataset.tip = src.dataset.tip;
+    });
+  }
+  const POPS = { "ix-slack": "ix-slack-pop", "ix-conns": "ix-conn-pop", "ix-remote": "ix-remote-pop" };
+
+  function setScreen() {
+    const ix = ui.root?.querySelector(".ix");
+    if (!ix) return;
+    const r = router.current();
+    ix.dataset.mscreen = r.view !== "sessions" ? "other" : r.session == null ? "cases" : r.card ? "query" : "case";
+    if (ix.dataset.mscreen !== "case") ix.dataset.sheet = "";
+    const back = $(".ix-m-back");
+    if (back) {
+      const query = ix.dataset.mscreen === "query";
+      const session = currentSession();
+      back.href = query ? router.href({ session: S().current }) : "#/sessions";
+      $(".ix-m-back-label", back).textContent = query ? session?.card || session?.name || "Caso" : "Casos";
+    }
+    document.querySelectorAll("#ix-timeline > .query").forEach(fold);
   }
 
   // --- pantallas y en vivo ---------------------------------------------------------------------------------------
@@ -687,11 +805,12 @@
   function route() {
     const r = router.current();
     showView(r.view);
+    setScreen();
     if (r.view === "settings") return settingsView.show();
     if (r.view === "knowledge") return knowledgeView.show();
     if (r.view === "skills") return skillsView.show();
     if (r.session == null) {
-      if (S().current != null) router.replace({ session: S().current });
+      if (S().current != null && !isMobile()) router.replace({ session: S().current });
       return;
     }
     if (r.session !== S().current) session_.open(r.session);
@@ -821,6 +940,16 @@
         refreshRemote();
         railPop($("#ix-remote-pop"), e.currentTarget);
       });
+      root.querySelectorAll(".ix-m-pop").forEach((b) => b.addEventListener("click", (e) => {
+        if (b.dataset.for === "ix-remote") refreshRemote();
+        railPop($(`#${POPS[b.dataset.for]}`), e.currentTarget);
+      }));
+      $(".ix-sheet-close", root).addEventListener("click", () => openSheet(false));
+      lifetime.listen(mobileQuery, "change", () => {
+        popovers.hide();
+        setScreen();
+        renderList();
+      });
       $("#ix-remote-start").addEventListener("click", startRemote);
       $("#ix-remote-stop").addEventListener("click", stopRemote);
       $("#ix-remote-copy").addEventListener("click", async (e) => {
@@ -845,7 +974,7 @@
       renderHealth(S().health);
       renderList();
       const id = router.current().session ?? S().current ?? S().sessions[0]?.id ?? null;
-      if (id != null && currentView() === "sessions" && router.current().session == null) router.replace({ session: id });
+      if (id != null && currentView() === "sessions" && router.current().session == null && !isMobile()) router.replace({ session: id });
       showView(currentView());
       await session_.open(id);
       if (currentView() === "settings") settingsView.show();
