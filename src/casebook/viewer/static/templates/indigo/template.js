@@ -46,6 +46,7 @@
       </label>
       <p class="ix-meta"><span class="ix-live" id="ix-live" data-cap="live" data-tip="Conexión en vivo con el servidor"></span><span id="ix-version" data-cap="version"></span></p>
     </div>
+    <div class="ix-resize" id="ix-resize-cases" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Ancho de la lista de casos" data-tip="Arrastra para cambiar el ancho · doble clic: el de siempre" data-tip-place="right"></div>
   </aside>
 
   <main class="ix-main">
@@ -53,6 +54,7 @@
   </main>
 
   <aside class="ix-answer" id="ix-answer" aria-labelledby="ix-answer-title">
+    <div class="ix-resize" id="ix-resize-answer" data-side="left" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Ancho de la respuesta del caso" data-tip="Arrastra para cambiar el ancho · doble clic: el de siempre" data-tip-place="left"></div>
     <div class="ix-answer-head"><h2 id="ix-answer-title">Respuesta del caso</h2>
       <button class="icon-btn ix-sheet-close" aria-label="Cerrar"><span data-icon="close"></span></button></div>
     <div class="ix-tabs" role="tablist" aria-label="Respuesta del caso">
@@ -590,7 +592,7 @@
       if (pending.length) counts.push(`${pending.filter((p) => !p.done).length} pendientes`);
       counts.push(`${s.sources.size} ${s.sources.size === 1 ? "fuente" : "fuentes"}`);
       $(".ix-ma-count", m).textContent = counts.join(" · ");
-      const shown = conc ? conc.text.replace(/\n*(#+\s*)?\**pendientes\**[\s\S]*$/i, "").trim() || conc.text : draft.text;
+      const shown = conc ? conc.text.replace(/\n*(#+\s*)?\**pendientes\**[\s\S]*$/i, "").trim() || conc.text : draft?.text || "";
       $(".ix-ma-text", m).textContent = shown;
     }
   }
@@ -696,6 +698,7 @@
       ? `Encendido por Tailscale en ${st.url}.` : st.error ? `Apagado: ${st.error}` : "Apagado.";
     $("#ix-remote-when").textContent = st?.active && st.since ? relTime(st.since * 1000) : "";
     const on = !!st?.active;
+    $("#ix-remote-pop").dataset.on = on ? "1" : "0";
     $("#ix-remote-link").hidden = $("#ix-remote-warn").hidden = $("#ix-remote-copy").hidden = $("#ix-remote-stop").hidden = !on;
     $("#ix-remote-start").hidden = on || !st;
     syncStatus();
@@ -912,11 +915,7 @@
       root.querySelectorAll(".ix-seg button").forEach((b) => b.addEventListener("click", () => setFilter(b.dataset.filter)));
       $(".ix-card-filter", root).textContent = S().meta.card_prefix || "Cards";
       $("#ix-version").textContent = S().meta.version ? `v${S().meta.version}` : "";
-      $("#ix-guide").addEventListener("click", () => {
-        // La guía recorre Consola (fase 6: la de cada plantilla). Esta pestaña pasa a Consola y la arranca.
-        try { sessionStorage.setItem("casebook-guide-start", "1"); } catch {}
-        location.href = "/?template=consola#/sessions";
-      });
+      $("#ix-guide").addEventListener("click", () => onboarding?.start());
 
       // Respuesta del caso
       root.querySelectorAll(".ix-tabs [role=tab]").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
@@ -957,6 +956,98 @@
         flash(e.currentTarget, "Copiado");
       });
 
+      // Los bordes con el caso se arrastran (o ← / → con el foco); doble clic vuelve al ancho de siempre.
+      (() => {
+        const KEY = "casebook-indigo-cols";
+        const MIN_CASES = 200, MIN_ANSWER = 260, MIN_CASE = 420, RAIL = 60;
+        const ed = $(".ix", root);
+        const cases = $(".ix-cases", root);
+        const answer = $("#ix-answer", root);
+        let wanted = null;
+        try { wanted = JSON.parse(localStorage.getItem(KEY) || "null"); } catch {}
+        const total = () => ed.getBoundingClientRect().width;
+        const casesW = () => cases.getBoundingClientRect().width;
+        const answerW = () => answer.getBoundingClientRect().width;
+        const clamp = (v, lo, hi) => Math.round(Math.min(Math.max(lo, v), Math.max(lo, hi)));
+
+        function show() {
+          if (wanted?.answer != null) {
+            const px = clamp(wanted.answer, MIN_ANSWER, total() - RAIL - MIN_CASE - MIN_CASES);
+            ed.style.setProperty("--answer-w", `${px}px`);
+            $("#ix-resize-answer").setAttribute("aria-valuenow", String(px));
+          } else {
+            ed.style.removeProperty("--answer-w");
+            $("#ix-resize-answer").removeAttribute("aria-valuenow");
+          }
+          if (wanted?.cases != null) {
+            const px = clamp(wanted.cases, MIN_CASES, total() - RAIL - MIN_CASE - answerW());
+            ed.style.setProperty("--cases-w", `${px}px`);
+            $("#ix-resize-cases").setAttribute("aria-valuenow", String(px));
+          } else {
+            ed.style.removeProperty("--cases-w");
+            $("#ix-resize-cases").removeAttribute("aria-valuenow");
+          }
+        }
+
+        function save() {
+          try {
+            if (wanted && Object.keys(wanted).length) localStorage.setItem(KEY, JSON.stringify(wanted));
+            else localStorage.removeItem(KEY);
+          } catch {}
+        }
+
+        function set(key, px, persist = true) {
+          wanted = { ...(wanted || {}), [key]: Math.round(px) };
+          show();
+          if (persist) save();
+        }
+
+        function reset(key, handle) {
+          if (wanted) delete wanted[key];
+          if (wanted && !Object.keys(wanted).length) wanted = null;
+          show();
+          handle.removeAttribute("aria-valuenow");
+          save();
+        }
+
+        function wire(handle, key) {
+          const current = () => (key === "cases" ? casesW() : answerW());
+          handle.setAttribute("aria-valuemin", String(key === "cases" ? MIN_CASES : MIN_ANSWER));
+          handle.addEventListener("pointerdown", (e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            handle.setPointerCapture(e.pointerId);
+            const startX = e.clientX, startW = current();
+            document.body.classList.add("resizing-cols");
+            const move = (ev) => set(key, key === "cases" ? startW + ev.clientX - startX : startW - (ev.clientX - startX), false);
+            const up = () => {
+              handle.removeEventListener("pointermove", move);
+              handle.removeEventListener("pointerup", up);
+              handle.removeEventListener("pointercancel", up);
+              document.body.classList.remove("resizing-cols");
+              set(key, current());
+            };
+            handle.addEventListener("pointermove", move);
+            handle.addEventListener("pointerup", up);
+            handle.addEventListener("pointercancel", up);
+          });
+          handle.addEventListener("dblclick", () => reset(key, handle));
+          handle.addEventListener("keydown", (e) => {
+            const step = e.shiftKey ? 64 : 16;
+            if (e.key === "ArrowLeft") set(key, current() - step);
+            else if (e.key === "ArrowRight") set(key, current() + step);
+            else if (e.key === "Home") reset(key, handle);
+            else return;
+            e.preventDefault();
+          });
+        }
+
+        wire($("#ix-resize-cases"), "cases");
+        wire($("#ix-resize-answer"), "answer");
+        show();
+        lifetime.listen(window, "resize", show);
+      })();
+
       // Vistas compartidas
       settingsView = createSettingsView(main);
       skillsView = createSkillsView(main);
@@ -982,6 +1073,103 @@
       if (currentView() === "skills") skillsView.show();
       if (currentView() === "knowledge") knowledgeView.show();
       void refreshRemote();
+      onboarding = createOnboarding(); // la guía: sus pasos son los de esta plantilla
+    },
+    // La guía de A: sus propios pasos (onboarding.js arma la entrada y el cierre y le presta los guiones de la demo).
+    tour(guide) {
+      const queries = guide.queries;
+      const opened = () => document.querySelector(".ix-timeline > .query:not(.folded)");
+      return [
+        {
+          id: "casos",
+          kicker: "Casos",
+          title: "El caso primero",
+          text: "A la izquierda, los casos por día con su card y su estado. El buscador abre ⌘K y los filtros dejan solo los de "
+            + "Slack, los de cards, los que tienen errores o los de esta semana.",
+          target: () => document.querySelector(".ix-case-item[aria-current='page']") || document.querySelector(".ix-case-item"),
+          place: "right",
+          async enter() {
+            await guide.showCase();
+          },
+        },
+        {
+          id: "progreso",
+          kicker: "El caso",
+          title: "Investigando → Conclusión → Borrador → Revisión",
+          text: "Arriba, por dónde va la investigación. Debajo, la línea de tiempo: cada consulta en una línea con su hora y el "
+            + "color del servicio, y las viejas se pliegan solas.",
+          target: () => document.querySelector(".ix-progress"),
+          place: "bottom",
+          async enter() {
+            await guide.showCase();
+          },
+        },
+        {
+          id: "consulta",
+          kicker: "Consultas",
+          title: "Cada consulta con su resultado",
+          text: "Claude busca en OpenSearch y la consulta queda con su propósito, sus filas y su costo. Para repetirla, editarla o "
+            + "fijarla, ábrela y usa los botones de la tarjeta.",
+          target: opened,
+          place: "bottom",
+          async enter() {
+            await guide.showCase();
+            guide.play("opensearch");
+            await guide.done("opensearch");
+            focusCard(queries.os);
+          },
+        },
+        {
+          id: "aprobacion",
+          kicker: "Aprobación",
+          title: "Lo caro te pide permiso",
+          text: "Esta consulta a CloudWatch pasa el tope de gasto y espera tu decisión: léela y elige. Si no contestas, se rechaza "
+            + "sola al vencer el plazo.",
+          hint: "Pruébalo: pulsa «Aprobar y correr».",
+          next: "Aprobar por mí",
+          target: () => document.querySelector(".ix-timeline > .query.selected .approval:not([hidden])"),
+          place: "bottom",
+          async enter() {
+            await guide.showCase();
+            await guide.done("opensearch");
+            guide.play("cloudwatch");
+            focusCard(queries.cw);
+            await guide.waitFor(() => document.querySelector(".approval:not([hidden])"));
+          },
+          async beforeNext() {
+            await guide.approve();
+          },
+        },
+        {
+          id: "respuesta",
+          kicker: "Respuesta",
+          title: "La respuesta del caso, siempre a la vista",
+          text: "A la derecha quedan la conclusión, los pendientes, las fuentes y el borrador para la card. Los botones lo copian "
+            + "para Jira o Slack; nunca se publica solo.",
+          target: () => document.querySelector(".ix-answer"),
+          place: "left",
+          async enter() {
+            await guide.showCase();
+            await guide.done("cloudwatch");
+            guide.play("note");
+            await guide.done("note");
+            guide.play("draft");
+            await guide.done("draft");
+          },
+        },
+        {
+          id: "estado",
+          kicker: "El sistema",
+          title: "Slack, conexiones y remoto",
+          text: "Los íconos del rail, cada uno con su punto de estado. Conexiones muestra qué falla y se puede revisar de nuevo "
+            + "desde ahí; Remoto enciende el visor por Tailscale.",
+          target: () => document.querySelector("#ix-conn-pop:not([hidden]) .ix-panel"),
+          place: "right",
+          async enter() {
+            railPop($("#ix-conn-pop"), $("#ix-conns"));
+          },
+        },
+      ];
     },
     unmount() {
       if (ui.modal?.open) ui.modal.close();

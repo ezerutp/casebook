@@ -70,7 +70,7 @@ def test_consola_viene_en_el_repo_y_es_valida():
 def test_un_manifest_invalido_no_se_usa_y_dice_por_que(static, changes, error):
     add_template(static, **changes)
     valid, invalid = templates.discover()
-    assert [t["id"] for t in valid] == ["consola"]
+    assert "indigo" not in [t["id"] for t in valid]  # el manifest roto no entra (las demás del repo sí)
     assert error in invalid["indigo"]
 
 
@@ -78,16 +78,18 @@ def test_una_carpeta_sin_manifest_o_con_id_raro_tampoco(static):
     (static / "templates" / "vacia").mkdir()
     add_template(static, tid="X_mal", id="X_mal")
     valid, invalid = templates.discover()
-    assert [t["id"] for t in valid] == ["consola", "indigo"]
+    ids = [t["id"] for t in valid]
+    assert {"consola", "indigo"} <= set(ids) and "vacia" not in ids and "X_mal" not in ids
     assert set(invalid) == {"vacia", "X_mal"}
 
 
 def test_una_plantilla_valida_aparece_sin_registrarla(static, client):
     add_template(static)
     data = client.get("/api/templates").json()
-    assert [t["id"] for t in data["templates"]] == ["consola", "indigo"]
+    ids = [t["id"] for t in data["templates"]]
+    assert ids[0] == "consola" and "indigo" in ids
     assert data["template"] == data["chosen"] == "consola"
-    indigo = data["templates"][1]
+    indigo = next(t for t in data["templates"] if t["id"] == "indigo")
     assert indigo["js"] == ["/static/templates/indigo/template.js"] and indigo["mobile"] is False
 
 
@@ -95,14 +97,15 @@ def test_index_lleva_el_json_de_arranque(static, client):
     add_template(static)
     boot = boot_of(client.get("/").text)
     assert boot["template"] == "consola"
-    assert [t["id"] for t in boot["templates"]] == ["consola", "indigo"]
-    assert set(boot["templates"][1]) == {"id", "mobile", "css", "js", "themeColor"}
+    ids = [t["id"] for t in boot["templates"]]
+    assert ids[0] == "consola" and "indigo" in ids
+    assert set(boot["templates"][ids.index("indigo")]) == {"id", "mobile", "css", "js", "themeColor"}
 
 
 def test_guardar_una_plantilla_que_no_existe_da_422(static, client):
     add_template(static)
-    r = client.put("/api/settings", json={"values": {"viewer.template": "editorial"}}, headers=H)
-    assert r.status_code == 422 and "editorial" in r.json()["detail"]
+    r = client.put("/api/settings", json={"values": {"viewer.template": "no-existe"}}, headers=H)
+    assert r.status_code == 422 and "no-existe" in r.json()["detail"]
     assert client.put("/api/settings", json={"values": {"viewer.template": "indigo"}}, headers=H).status_code == 200
     assert "template = \"indigo\"" in config.CONFIG_PATH.read_text()
     assert boot_of(client.get("/").text)["template"] == "indigo"

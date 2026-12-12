@@ -7,5 +7,6 @@
   "mobile": true,
   "css": ["palettes.css", "layout.css"],
   "js": ["template.js"],
+  "preview": "preview.png",
   "themeColor": { "dark": "#0e1016", "light": "#f5f6fa" }
 }

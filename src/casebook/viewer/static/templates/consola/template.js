@@ -1840,13 +1840,6 @@ casebook.templates.register({
     if (currentView() === "skills") skillsView.show();
     if (currentView() === "knowledge") knowledgeView.show();
     remoteView.refresh();
-    // La guía pedida desde otra plantilla: recorre Consola hasta que cada plantilla tenga la suya.
-    let guideAsked = false;
-    try {
-      guideAsked = sessionStorage.getItem("casebook-guide-start") === "1";
-      sessionStorage.removeItem("casebook-guide-start");
-    } catch {}
-    if (guideAsked) void onboarding.start();
   },
   unmount() {
     if (cardModal?.open) cardModal.close();

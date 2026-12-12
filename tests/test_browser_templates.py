@@ -17,7 +17,7 @@ from casebook import config
 from casebook.viewer import app as viewer_app
 from casebook.viewer import templates
 from test_browser_viewer import DESKTOP, MOBILE, chromium, make_viewer, open_page, row  # noqa: F401 (fixtures)
-from viewer_browser import Q_USERS
+from viewer_browser import Q_USERS, started
 
 pytestmark = pytest.mark.browser
 
@@ -255,16 +255,23 @@ def test_indigo_caso_con_linea_de_tiempo_plegada_y_respuesta(open_page, viewer):
     assert page.errors == []
 
 
-def test_indigo_la_guia_abre_en_consola(open_page, viewer):
-    """La guía recorre Consola hasta que cada plantilla tenga la suya: el botón de A pasa la pestaña a Consola y la
-    arranca."""
+def test_indigo_la_guia_es_la_de_indigo(open_page, viewer):
+    """Cada plantilla trae su guía: el botón de A arranca el tour de A en la misma pestaña (su entrada y su cierre son
+    los comunes), sin pasar por Consola."""
     page = open_page("/?template=indigo#/sessions", fixed_time=False)
     mounted(page, "indigo")
-    with page.expect_navigation():
-        page.locator("#ix-guide").click()
-    page.wait_for_function("typeof casebook !== 'undefined' && casebook.templates.mounted === 'consola'")
+    page.locator("#ix-guide").click()
+    page.locator(".tour").wait_for(state="visible")
     page.locator(".tour #tour-title").wait_for()
-    assert page.evaluate("sessionStorage.getItem('casebook-guide-start')") is None
+    assert page.evaluate("document.querySelector('.tour').dataset.step") == "intro"
+    assert page.evaluate("casebook.templates.mounted") == "indigo"
+    page.locator(".tour .tour-next").click()
+    page.wait_for_function("document.querySelector('.tour').dataset.step === 'casos'")
+    assert "El caso primero" in page.locator(".tour #tour-title").inner_text()
+    page.locator(".tour .tour-x").click()
+    page.locator(".tour").wait_for(state="hidden")
+    page.wait_for_function("document.querySelector('.ix-case-item') !== null", timeout=15000)
+    assert page.evaluate("api.transport") == "http"
     assert page.errors == []
 
 
@@ -281,6 +288,127 @@ def test_consola_e_indigo_en_caliente_ida_y_vuelta(open_page, viewer):
     page.locator("#timeline > li.row").first.wait_for()
     page.keyboard.press("Control+k")
     page.locator("#palette").wait_for(state="visible")
+    assert page.errors == []
+
+
+def test_indigo_se_adapta_al_ancho_y_oculta_los_casos(open_page, viewer):
+    """En pantallas anchas el caso se queda con el ancho que sobra y la respuesta crece (sin hueco en el medio); en
+    Ajustes y Skills la lista de casos no va: alcanza el rail."""
+    page = open_page(f"/?template=indigo#/sessions/{viewer.ids['current']}")
+    mounted(page, "indigo")
+    page.set_viewport_size({"width": 1920, "height": 1080})
+    page.wait_for_timeout(300)
+    box = page.evaluate("""(() => {
+      const c = document.querySelector('.ix-case').getBoundingClientRect();
+      const a = document.querySelector('.ix-answer').getBoundingClientRect();
+      return { caseRight: c.right, answerLeft: a.left, answer: a.width };
+    })()""")
+    assert box["answer"] > 400  # la respuesta crece en vez de quedarse en 340
+    assert box["caseRight"] >= box["answerLeft"] - 2  # el caso llega hasta la respuesta: no hay hueco
+
+    page.set_viewport_size(DESKTOP)
+    page.evaluate("location.hash = '#/settings'")
+    page.wait_for_function("document.querySelector('#settings-view') && !document.querySelector('#settings-view').hidden")
+    assert page.locator(".ix-cases").is_hidden()
+    page.evaluate("location.hash = '#/skills'")
+    page.wait_for_function("document.querySelector('#skills-view') && !document.querySelector('#skills-view').hidden")
+    assert page.locator(".ix-cases").is_hidden()
+    page.evaluate("location.hash = '#/sessions'")
+    page.wait_for_function("document.querySelector('.ix-cases') && !document.querySelector('.ix-cases').hidden")
+    assert page.errors == []
+
+
+def test_indigo_el_panel_de_slack_tiene_su_marco(open_page, viewer):
+    """El marco del panel (borde, fondo y relleno) vive en base.css: el componente se ve igual en las tres."""
+    page = open_page(f"/?template=indigo#/sessions/{viewer.ids['current']}")
+    mounted(page, "indigo")
+    page.locator("#ix-slack").click()
+    panel = page.locator("#slack-panel")
+    panel.wait_for(state="visible")
+    css = panel.evaluate("(el) => { const s = getComputedStyle(el); return s.paddingTop + ' ' + s.paddingRight; }")
+    assert css == "10px 12px"
+    assert page.errors == []
+
+
+def test_indigo_las_vistas_comparten_el_marco_de_casos(open_page, viewer):
+    """Ajustes, Skills y Conocimiento: el índice a la izquierda sobre --panel con su borde, como la lista de Casos."""
+    page = open_page("/?template=indigo#/settings", viewport=DESKTOP)
+    mounted(page, "indigo")
+    page.wait_for_function("document.querySelector('#settings-view .settings-sections').childElementCount > 0")
+    box = page.evaluate("""(() => {
+      const v = document.querySelector('#settings-view');
+      const n = document.querySelector('.settings-nav');
+      const cs = getComputedStyle(n);
+      return { cols: getComputedStyle(v).gridTemplateColumns, nav: Math.round(n.getBoundingClientRect().width),
+               bg: cs.backgroundColor, border: cs.borderRightWidth };
+    })()""")
+    assert box["cols"].startswith("300px")
+    assert box["nav"] == 300 and box["border"] == "1px"
+    assert box["bg"] not in ("rgba(0, 0, 0, 0)", "transparent")  # el panel, no el fondo de la página
+
+    page.evaluate("location.hash = '#/skills'")
+    page.wait_for_function("document.querySelector('#skills-view') && !document.querySelector('#skills-view').hidden")
+    side = page.evaluate("""(() => {
+      const s = document.querySelector('#skills-view > .skills-list');
+      return { width: Math.round(s.getBoundingClientRect().width), border: getComputedStyle(s).borderRightWidth };
+    })()""")
+    assert side == {"width": 300, "border": "1px"}
+    assert page.errors == []
+
+
+def test_indigo_una_tabla_ancha_scrollea_adentro_de_la_tarjeta(open_page, viewer):
+    """El grid del panel no dejaba encoger la tabla: la tarjeta se estiraba y las columnas quedaban cortadas."""
+    store, sid = viewer.store, viewer.ids["current"]
+    cols = ["id", "select_type", "table", "partitions", "type", "possible_keys", "key", "key_len", "ref", "rows",
+            "filtered", "Extra"]
+    store.add_event(sid, "query.started", started(
+        "db_select", "Comparar los intercom_id de las cuentas", {"env": "prod", "limit": 20},
+        "SELECT user_id, email, intercom_id FROM hero_users LIMIT 20", {"env": "prod"}), "wide00000001")
+    store.add_event(sid, "query.finished", {"duration_ms": 416, "rows": 1, "meta": {},
+        "result": {"columns": cols, "rows": [[1, "SIMPLE", "hero_users", None, "range", "PRIMARY", "PRIMARY", 8,
+                                              None, 4, 100.0, "Using where"]]}}, "wide00000001")
+    page = open_page(f"/?template=indigo#/sessions/{sid}/wide00000001")
+    mounted(page, "indigo")
+    page.wait_for_selector("#ix-timeline > .query:not(.folded)", state="visible")
+    box = page.evaluate("""(() => {
+      const card = document.querySelector('.ix-timeline > .query:not(.folded)');
+      const wrap = card.querySelector('.table-wrap');
+      return { card: [card.clientWidth, card.scrollWidth], wrap: [wrap.clientWidth, wrap.scrollWidth] };
+    })()""")
+    assert box["card"][0] == box["card"][1]  # la tarjeta no se estira
+    assert box["wrap"][1] > box["wrap"][0]  # la tabla scrollea adentro
+    assert page.errors == []
+
+
+def test_indigo_las_columnas_se_arrastran(open_page, viewer):
+    """Los bordes entre la lista de casos y el caso, y entre el caso y la respuesta, se arrastran como en Consola:
+    cambian el ancho, se recuerdan y el doble clic vuelve al de siempre."""
+    page = open_page(f"/?template=indigo#/sessions/{viewer.ids['current']}")
+    mounted(page, "indigo")
+    cases = page.locator(".ix-cases")
+    answer = page.locator(".ix-answer")
+    w0, a0 = cases.bounding_box()["width"], answer.bounding_box()["width"]
+
+    box = page.locator("#ix-resize-cases").bounding_box()
+    page.mouse.move(box["x"] + 4, box["y"] + 300)
+    page.mouse.down()
+    page.mouse.move(box["x"] + 64, box["y"] + 300, steps=4)
+    page.mouse.up()
+    assert cases.bounding_box()["width"] > w0 + 40
+    assert json.loads(page.evaluate("localStorage.getItem('casebook-indigo-cols')"))["cases"] > w0 + 40
+
+    box = page.locator("#ix-resize-answer").bounding_box()
+    page.mouse.move(box["x"] + 4, box["y"] + 300)
+    page.mouse.down()
+    page.mouse.move(box["x"] - 56, box["y"] + 300, steps=4)
+    page.mouse.up()
+    assert answer.bounding_box()["width"] > a0 + 40
+
+    page.locator("#ix-resize-cases").dblclick()
+    assert abs(cases.bounding_box()["width"] - w0) < 2
+    page.locator("#ix-resize-answer").dblclick()
+    assert abs(answer.bounding_box()["width"] - a0) < 2
+    assert page.evaluate("localStorage.getItem('casebook-indigo-cols')") is None
     assert page.errors == []
 
 
