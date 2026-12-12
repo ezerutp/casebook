@@ -1,0 +1,11 @@
+{
+  "id": "editorial",
+  "name": "B · Claro editorial",
+  "description": "Se lee como un informe: la conclusión arriba, la evidencia que la sostiene y la bitácora completa.",
+  "engine": 1,
+  "modes": ["dark", "light"],
+  "mobile": false,
+  "css": ["palettes.css", "layout.css"],
+  "js": ["template.js"],
+  "themeColor": { "dark": "#16130f", "light": "#faf8f5" }
+}
