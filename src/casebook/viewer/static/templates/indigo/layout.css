@@ -368,8 +368,39 @@ body { display: block; }
 #ix-remote-pop[data-on="0"] .ix-remote-actions { grid-column: 2; }
 #ix-remote-start { height: 26px; padding: 0 10px; font-size: 12px; }
 
-/* Vistas compartidas (Ajustes, Skills, Conocimiento) dentro de la columna del caso. */
+/* Vistas compartidas (Ajustes, Skills, Conocimiento): el marco de Casos, con el índice a la izquierda sobre --panel
+   y su borde, y el contenido a la derecha sobre --bg. */
 .ix-main > section:not(.ix-case) { max-width: min(100%, 1200px); padding: 26px 28px 40px; }
+@media (min-width: 761px) {
+  .ix-main > section.skills-view,
+  .ix-main > div.skills-view,
+  .ix-main > div.settings-view {
+    grid-template-columns: 300px minmax(0, 1fr);
+    gap: 0;
+    padding: 0;
+    max-width: none;
+    min-height: 100%;
+    align-items: stretch;
+  }
+  .ix-main > .skills-view > .skills-list,
+  .ix-main > .settings-view > .settings-nav {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    max-height: 100vh;
+    overflow-y: auto;
+    padding: 20px 16px;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+  }
+  .ix-main > .skills-view .skills-head h2,
+  .ix-main > .settings-view .settings-nav h2 { margin: 0; font-size: 15px; letter-spacing: -0.01em; }
+  .ix-main > .skills-view .skills-head { gap: 8px; }
+  .ix-main > .skills-view > .skill-detail { margin: 26px 28px 40px; align-self: start; }
+  .ix-main > .settings-view > .settings-col { padding: 26px 28px 40px; }
+  .ix-main > .skills-view > .knowledge-notice { grid-column: 1 / -1; }
+}
+}
 
 @media (prefers-reduced-motion: reduce) {
   .ix-status[data-state="run"] .ix-dot, .ix-case-item.analyzing .ix-ci-card::after,

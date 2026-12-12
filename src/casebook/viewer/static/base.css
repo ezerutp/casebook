@@ -1394,6 +1394,8 @@ tr:hover td { background: var(--code-bg); }
 .insp-tabs button:hover { color: var(--text); background: none; }
 .insp-tabs button[aria-selected="true"] { color: var(--text); font-weight: 600; border-bottom-color: var(--accent-fill); }
 .tab-panel { margin-top: 18px; display: grid; gap: 14px; min-width: 0; }
+/* Un grid item no baja de su min-content: una tabla ancha estiraba la tarjeta en vez de scrollear. */
+.tab-panel > * { min-width: 0; }
 .tab-panel > pre, .query-full { margin: 0; }
 .result { margin: 0; }
 .query-box { border: 1px solid var(--border); border-radius: 6px; padding: 12px 16px; background: var(--bg); min-width: 0; }

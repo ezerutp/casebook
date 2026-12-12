@@ -17,7 +17,7 @@ from casebook import config
 from casebook.viewer import app as viewer_app
 from casebook.viewer import templates
 from test_browser_viewer import DESKTOP, MOBILE, chromium, make_viewer, open_page, row  # noqa: F401 (fixtures)
-from viewer_browser import Q_USERS
+from viewer_browser import Q_USERS, started
 
 pytestmark = pytest.mark.browser
 
@@ -327,6 +327,56 @@ def test_indigo_el_panel_de_slack_tiene_su_marco(open_page, viewer):
     panel.wait_for(state="visible")
     css = panel.evaluate("(el) => { const s = getComputedStyle(el); return s.paddingTop + ' ' + s.paddingRight; }")
     assert css == "10px 12px"
+    assert page.errors == []
+
+
+def test_indigo_las_vistas_comparten_el_marco_de_casos(open_page, viewer):
+    """Ajustes, Skills y Conocimiento: el índice a la izquierda sobre --panel con su borde, como la lista de Casos."""
+    page = open_page("/?template=indigo#/settings", viewport=DESKTOP)
+    mounted(page, "indigo")
+    page.wait_for_function("document.querySelector('#settings-view .settings-sections').childElementCount > 0")
+    box = page.evaluate("""(() => {
+      const v = document.querySelector('#settings-view');
+      const n = document.querySelector('.settings-nav');
+      const cs = getComputedStyle(n);
+      return { cols: getComputedStyle(v).gridTemplateColumns, nav: Math.round(n.getBoundingClientRect().width),
+               bg: cs.backgroundColor, border: cs.borderRightWidth };
+    })()""")
+    assert box["cols"].startswith("300px")
+    assert box["nav"] == 300 and box["border"] == "1px"
+    assert box["bg"] not in ("rgba(0, 0, 0, 0)", "transparent")  # el panel, no el fondo de la página
+
+    page.evaluate("location.hash = '#/skills'")
+    page.wait_for_function("document.querySelector('#skills-view') && !document.querySelector('#skills-view').hidden")
+    side = page.evaluate("""(() => {
+      const s = document.querySelector('#skills-view > .skills-list');
+      return { width: Math.round(s.getBoundingClientRect().width), border: getComputedStyle(s).borderRightWidth };
+    })()""")
+    assert side == {"width": 300, "border": "1px"}
+    assert page.errors == []
+
+
+def test_indigo_una_tabla_ancha_scrollea_adentro_de_la_tarjeta(open_page, viewer):
+    """El grid del panel no dejaba encoger la tabla: la tarjeta se estiraba y las columnas quedaban cortadas."""
+    store, sid = viewer.store, viewer.ids["current"]
+    cols = ["id", "select_type", "table", "partitions", "type", "possible_keys", "key", "key_len", "ref", "rows",
+            "filtered", "Extra"]
+    store.add_event(sid, "query.started", started(
+        "db_select", "Comparar los intercom_id de las cuentas", {"env": "prod", "limit": 20},
+        "SELECT user_id, email, intercom_id FROM hero_users LIMIT 20", {"env": "prod"}), "wide00000001")
+    store.add_event(sid, "query.finished", {"duration_ms": 416, "rows": 1, "meta": {},
+        "result": {"columns": cols, "rows": [[1, "SIMPLE", "hero_users", None, "range", "PRIMARY", "PRIMARY", 8,
+                                              None, 4, 100.0, "Using where"]]}}, "wide00000001")
+    page = open_page(f"/?template=indigo#/sessions/{sid}/wide00000001")
+    mounted(page, "indigo")
+    page.wait_for_selector("#ix-timeline > .query:not(.folded)", state="visible")
+    box = page.evaluate("""(() => {
+      const card = document.querySelector('.ix-timeline > .query:not(.folded)');
+      const wrap = card.querySelector('.table-wrap');
+      return { card: [card.clientWidth, card.scrollWidth], wrap: [wrap.clientWidth, wrap.scrollWidth] };
+    })()""")
+    assert box["card"][0] == box["card"][1]  # la tarjeta no se estira
+    assert box["wrap"][1] > box["wrap"][0]  # la tabla scrollea adentro
     assert page.errors == []
 
 
