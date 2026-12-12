@@ -211,8 +211,9 @@ body[data-view="sessions"] main { overflow: hidden; display: flex; flex-directio
 #sessions .err { color: var(--fail); font: 600 11px var(--mono); }
 #sessions .empty { padding: 8px 10px; font-size: 12.5px; margin: 0; }
 
-.conn-panel { margin-top: auto; border: 1px solid var(--border); background: var(--bg); border-radius: 8px; padding: 10px 12px; }
-.conn-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+/* El marco del panel (borde, fondo, relleno y cabecera) vive en base.css: lo usan las tres plantillas. Acá, lo de
+   Consola: en la barra de estado va pegado abajo. */
+.conn-panel { margin-top: auto; }
 .conn-panel.collapsed .conn-head { margin-bottom: 0; }
 .conn-toggle {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px;
@@ -222,12 +223,9 @@ body[data-view="sessions"] main { overflow: hidden; display: flex; flex-directio
 .conn-chevron { display: inline-flex; width: 12px; height: 12px; color: var(--muted); transition: transform 160ms ease-out; }
 .conn-chevron svg { width: 100%; height: 100%; }
 .conn-toggle[aria-expanded="true"] .conn-chevron { transform: rotate(90deg); }
-.conn-head h2, .conn-title { margin: 0; font-weight: 600; font-size: 11.5px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
-.conn-head h2 { flex: 1; }
 .conn-summary { display: inline-flex; gap: 8px; margin-left: auto; padding-right: 4px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .conn-summary .sum { display: inline-flex; align-items: center; gap: 3px; font-weight: 600; }
 .conn-summary svg { width: 13px; height: 13px; }
-.conn-when { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 .conn-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 12.5px; }
 .conn-list li { display: flex; align-items: center; gap: 8px; }
 .conn-list .name { font-family: var(--mono); font-size: 12px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

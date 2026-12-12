@@ -773,6 +773,7 @@
       ? `Encendido por Tailscale en ${st.url}.` : st.error ? `Apagado: ${st.error}` : "Apagado.";
     $("#ed-remote-when").textContent = st?.active && st.since ? relTime(st.since * 1000) : "";
     const on = !!st?.active;
+    $("#ed-remote-pop").dataset.on = on ? "1" : "0";
     $("#ed-remote-link").hidden = $("#ed-remote-warn").hidden = $("#ed-remote-copy").hidden = $("#ed-remote-stop").hidden = !on;
     $("#ed-remote-start").hidden = on || !st;
     if (on) {

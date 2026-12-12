@@ -696,6 +696,7 @@
       ? `Encendido por Tailscale en ${st.url}.` : st.error ? `Apagado: ${st.error}` : "Apagado.";
     $("#ix-remote-when").textContent = st?.active && st.since ? relTime(st.since * 1000) : "";
     const on = !!st?.active;
+    $("#ix-remote-pop").dataset.on = on ? "1" : "0";
     $("#ix-remote-link").hidden = $("#ix-remote-warn").hidden = $("#ix-remote-copy").hidden = $("#ix-remote-stop").hidden = !on;
     $("#ix-remote-start").hidden = on || !st;
     syncStatus();

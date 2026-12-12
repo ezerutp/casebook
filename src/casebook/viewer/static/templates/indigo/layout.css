@@ -1,15 +1,19 @@
-/* Plantilla A · Nocturno índigo. Rail de íconos (60) · casos por día (264) · el caso (hasta 800) · «Respuesta del
-   caso» (316). Medidas del diseño en FigCraft (Propuesta A, frame 1169); los colores, de palettes.css. */
+/* Plantilla A · Nocturno índigo. Rail de íconos (60) · casos por día (264) · el caso · «Respuesta del caso».
+   Medidas del diseño en FigCraft (Propuesta A, frame 1169), con la respuesta 24 px más ancha que el diseño (340 en
+   vez de 316) para que la conclusión no quede tan apretada. En pantallas más anchas el caso se queda con el ancho que
+   sobra y la respuesta crece hasta 560, para no dejar un hueco. */
 
 body { display: block; }
 .ix {
   display: grid;
-  grid-template-columns: 60px 264px minmax(0, 1fr) 316px;
+  grid-template-columns: 60px 264px minmax(0, 1fr) clamp(340px, calc(45vw - 308px), 560px);
   height: 100vh;
   height: 100dvh;
   min-height: 0;
 }
-.ix[data-view]:not([data-view="sessions"]) { grid-template-columns: 60px 264px minmax(0, 1fr); }
+/* En Ajustes, Skills y Conocimiento la lista de casos no va: el rail alcanza para volver a Sesiones. */
+.ix[data-view]:not([data-view="sessions"]) { grid-template-columns: 60px minmax(0, 1fr); }
+.ix[data-view]:not([data-view="sessions"]) .ix-cases { display: none; }
 .grow { flex: 1; }
 .ix-label {
   margin: 0 0 6px;
@@ -63,6 +67,12 @@ body { display: block; }
   box-shadow: 0 0 0 2px var(--panel);
 }
 .ix-status[data-state="ok"] .ix-dot { background: var(--ok); }
+/* El visor remoto encendido: el punto late, como un «en línea». */
+#ix-remote[data-state="ok"] .ix-dot { animation: ix-online 2.4s ease-in-out infinite; }
+@keyframes ix-online {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 65%, transparent); }
+  70% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--ok) 0%, transparent); }
+}
 .ix-status[data-state="warn"] .ix-dot { background: var(--run); }
 .ix-status[data-state="run"] .ix-dot { background: var(--run); animation: ix-pulse 1.6s ease-in-out infinite; }
 .ix-status[data-state="fail"] .ix-dot { background: var(--fail); }
@@ -156,7 +166,7 @@ body { display: block; }
 
 /* --- el caso --------------------------------------------------------------------------------------------------- */
 .ix-main { min-width: 0; min-height: 0; overflow: auto; overflow-wrap: anywhere; }
-.ix-case { max-width: 856px; padding: 26px 28px 40px; }
+.ix-case { max-width: min(100%, 1200px); padding: 26px 28px 40px; }
 .ix-none { padding: 60px 0; text-align: center; font-size: 14px; }
 .ix-head { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
 .ix-head-main { flex: 1 1 320px; min-width: 0; }
@@ -320,6 +330,7 @@ body { display: block; }
 .ix-draft-actions button { flex: 1; justify-content: center; height: 28px; border-radius: 6px; }
 
 /* --- popovers del rail ----------------------------------------------------------------------------------------- */
+.ix-pop .conn-panel { margin: 0; border: 0; background: none; border-radius: 0; }
 .ix-pop {
   position: fixed;
   z-index: 40;
@@ -350,12 +361,19 @@ body { display: block; }
 .ix-remote-warn { color: var(--muted); font-size: 12px; }
 .ix-remote-link code { word-break: break-all; font-size: 12px; }
 .ix-remote-actions { display: flex; gap: 8px; justify-content: flex-end; }
+/* Apagado, el aviso y el botón en la misma línea: el panel no queda medio vacío. */
+#ix-remote-pop[data-on="0"] .ix-panel { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px 12px; }
+#ix-remote-pop[data-on="0"] .ix-panel-head { grid-column: 1 / -1; }
+#ix-remote-pop[data-on="0"] .ix-remote-status { grid-column: 1; margin: 0; }
+#ix-remote-pop[data-on="0"] .ix-remote-actions { grid-column: 2; }
+#ix-remote-start { height: 26px; padding: 0 10px; font-size: 12px; }
 
 /* Vistas compartidas (Ajustes, Skills, Conocimiento) dentro de la columna del caso. */
-.ix-main > section:not(.ix-case) { padding: 26px 28px 40px; }
+.ix-main > section:not(.ix-case) { max-width: min(100%, 1200px); padding: 26px 28px 40px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .ix-status[data-state="run"] .ix-dot, .ix-case-item.analyzing .ix-ci-card::after { animation: none; }
+  .ix-status[data-state="run"] .ix-dot, .ix-case-item.analyzing .ix-ci-card::after,
+  #ix-remote[data-state="ok"] .ix-dot { animation: none; }
 }
 
 /* --- mobile: Casos → Caso → Consulta (frames «Mobile · 1/2/3» de la página 1b) ------------------------------------ */

@@ -291,6 +291,45 @@ def test_consola_e_indigo_en_caliente_ida_y_vuelta(open_page, viewer):
     assert page.errors == []
 
 
+def test_indigo_se_adapta_al_ancho_y_oculta_los_casos(open_page, viewer):
+    """En pantallas anchas el caso se queda con el ancho que sobra y la respuesta crece (sin hueco en el medio); en
+    Ajustes y Skills la lista de casos no va: alcanza el rail."""
+    page = open_page(f"/?template=indigo#/sessions/{viewer.ids['current']}")
+    mounted(page, "indigo")
+    page.set_viewport_size({"width": 1920, "height": 1080})
+    page.wait_for_timeout(300)
+    box = page.evaluate("""(() => {
+      const c = document.querySelector('.ix-case').getBoundingClientRect();
+      const a = document.querySelector('.ix-answer').getBoundingClientRect();
+      return { caseRight: c.right, answerLeft: a.left, answer: a.width };
+    })()""")
+    assert box["answer"] > 400  # la respuesta crece en vez de quedarse en 340
+    assert box["caseRight"] >= box["answerLeft"] - 2  # el caso llega hasta la respuesta: no hay hueco
+
+    page.set_viewport_size(DESKTOP)
+    page.evaluate("location.hash = '#/settings'")
+    page.wait_for_function("document.querySelector('#settings-view') && !document.querySelector('#settings-view').hidden")
+    assert page.locator(".ix-cases").is_hidden()
+    page.evaluate("location.hash = '#/skills'")
+    page.wait_for_function("document.querySelector('#skills-view') && !document.querySelector('#skills-view').hidden")
+    assert page.locator(".ix-cases").is_hidden()
+    page.evaluate("location.hash = '#/sessions'")
+    page.wait_for_function("document.querySelector('.ix-cases') && !document.querySelector('.ix-cases').hidden")
+    assert page.errors == []
+
+
+def test_indigo_el_panel_de_slack_tiene_su_marco(open_page, viewer):
+    """El marco del panel (borde, fondo y relleno) vive en base.css: el componente se ve igual en las tres."""
+    page = open_page(f"/?template=indigo#/sessions/{viewer.ids['current']}")
+    mounted(page, "indigo")
+    page.locator("#ix-slack").click()
+    panel = page.locator("#slack-panel")
+    panel.wait_for(state="visible")
+    css = panel.evaluate("(el) => { const s = getComputedStyle(el); return s.paddingTop + ' ' + s.paddingRight; }")
+    assert css == "10px 12px"
+    assert page.errors == []
+
+
 def test_indigo_en_el_celular_casos_caso_consulta_y_loop(open_page, viewer):
     """A tiene versión mobile: Casos → Caso → Consulta salen de la dirección (el «atrás» vuelve un paso) y el loop de
     revisión se ve y se cambia en el caso."""

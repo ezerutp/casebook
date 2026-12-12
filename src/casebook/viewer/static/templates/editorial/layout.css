@@ -91,6 +91,11 @@ body { display: block; }
 .ed-pill[data-state="fail"] { color: var(--fail); border-color: transparent; background: var(--fail-soft); font-weight: 600; }
 .ed-pill[data-state="fail"] .ed-dot { background: var(--fail); }
 .ed-pill[data-state="off"] .ed-dot { background: var(--muted); opacity: 0.5; }
+#ed-remote[data-state="ok"] .ed-dot { animation: ed-online 2.4s ease-in-out infinite; }
+@keyframes ed-online {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 65%, transparent); }
+  70% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--ok) 0%, transparent); }
+}
 .ed-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @keyframes ed-pulse { 50% { opacity: 0.3; } }
 
@@ -371,6 +376,7 @@ body { display: block; }
 .ed-main > section:not(.ed-report) { padding: 28px 48px 48px; }
 
 /* --- popovers de la barra superior ----------------------------------------------------------------------------- */
+.ed-pop .conn-panel { margin: 0; border: 0; background: none; border-radius: 0; }
 .ed-pop {
   position: fixed;
   z-index: 40;
@@ -401,6 +407,12 @@ body { display: block; }
 .ed-remote-warn { color: var(--muted); font-size: 12px; }
 .ed-remote-link code { word-break: break-all; font-size: 12px; }
 .ed-remote-actions { display: flex; gap: 8px; justify-content: flex-end; }
+/* Apagado, el aviso y el botón en la misma línea. */
+#ed-remote-pop[data-on="0"] .ed-panel { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px 12px; }
+#ed-remote-pop[data-on="0"] .ed-panel-head { grid-column: 1 / -1; }
+#ed-remote-pop[data-on="0"] .ed-remote-status { grid-column: 1; margin: 0; }
+#ed-remote-pop[data-on="0"] .ed-remote-actions { grid-column: 2; }
+#ed-remote-start { height: 26px; padding: 0 10px; font-size: 12px; }
 
 /* En pantallas angostas (pero de escritorio) el informe cede: la evidencia a una columna y el texto más cerca. */
 @media (max-width: 1180px) {
