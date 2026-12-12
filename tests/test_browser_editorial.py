@@ -46,8 +46,9 @@ def test_el_informe_de_la_sesion(open_page, viewer):
     assert "SUP-1042" in kicker and "CARD DE JIRA" in kicker and "ABIERTA" in kicker
     assert page.locator(".ed-title").inner_text() == "SUP-1042"
 
-    # Sin cierre, la conclusión es la última nota (con la consulta que cita, ya como enlace).
+    # Sin cierre, la conclusión es la última nota (con la consulta que cita, ya como enlace). Conserva los párrafos.
     assert "7 leads quedaron sin source" in page.locator("#ed-conclusion").inner_text()
+    assert page.evaluate("getComputedStyle(document.querySelector('#ed-conclusion')).whiteSpace") == "pre-wrap"
     assert page.locator("#ed-conclusion .query-ref").count() == 1
     assert page.locator("#ed-m-consultas").inner_text().startswith("3 ·")
     assert page.locator("#ed-m-duration").inner_text() != "—"
@@ -81,6 +82,12 @@ def test_el_informe_de_la_sesion(open_page, viewer):
     entry(page, Q_COUNT).locator(".ed-row").click()
     assert entry(page, Q_COUNT).get_attribute("data-open") == "1"
     assert entry(page, Q_USERS).get_attribute("data-open") != "1"
+
+    # Y la fila abierta se vuelve a cerrar con otro clic (el detalle se va, la línea queda).
+    entry(page, Q_COUNT).locator(".ed-row").click()
+    assert entry(page, Q_COUNT).get_attribute("data-open") is None
+    assert page.locator("#ed-log > .card[data-open='1']").count() == 0
+    assert entry(page, Q_COUNT).locator(".tab-panel:visible").count() == 0
     assert page.errors == []
 
 

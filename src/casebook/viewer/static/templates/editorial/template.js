@@ -646,7 +646,7 @@
   function toggleEntry(el, force) {
     const open = force ?? el.dataset.open !== "1";
     if (open) {
-      document.querySelectorAll("#ed-log > .card[data-open]").forEach((other) => {
+      document.querySelectorAll('#ed-log > .card[data-open="1"]').forEach((other) => {
         if (other !== el) {
           other.dataset.open = "";
           other.classList.remove("selected");
@@ -657,7 +657,7 @@
       el.classList.add("selected");
       store.set("selected", el.dataset.key);
     } else {
-      el.dataset.open = "";
+      delete el.dataset.open;
       el.classList.remove("selected");
     }
     // En el celular cada tarjeta es su propia pantalla: se navega (así el «atrás» vuelve al informe); en escritorio
@@ -1011,7 +1011,7 @@
     // La guía de B: sus propios pasos (onboarding.js arma la entrada y el cierre y le presta los guiones de la demo).
     tour(guide) {
       const queries = guide.queries;
-      const entry = () => document.querySelector('#ed-log > .card[data-open]') || document.querySelector("#ed-log");
+      const entry = () => document.querySelector('#ed-log > .card[data-open="1"]') || document.querySelector("#ed-log");
       return [
         {
           id: "sesiones",
@@ -1061,7 +1061,7 @@
             + "sola al vencer el plazo.",
           hint: "Pruébalo: pulsa «Aprobar y correr».",
           next: "Aprobar por mí",
-          target: () => document.querySelector("#ed-log > .card[data-open] .approval:not([hidden])"),
+          target: () => document.querySelector('#ed-log > .card[data-open="1"] .approval:not([hidden])'),
           place: "top",
           async enter() {
             await guide.showCase();
