@@ -75,12 +75,11 @@ function createOnboarding() {
     s.last_event_id = ev.id;
     if (type === "query.failed" || type === "query.rejected") s.errors += 1;
     if (type === "slack") s.slack = 1;
-    state.sessions = [...demo.sessions];
-    applyEvent(ev, true);
+    store.set("sessions", [...demo.sessions]);
+    store.apply(ev, true);
     store.flush(); // la guía anima la fila recién llegada: tiene que estar dibujada ya
-    renderSessions();
-    const el = queryId ? document.querySelector(`#timeline [data-key="${queryId}"]`) : $("#timeline").firstElementChild;
-    if (el && state.current === sessionId && /^(query\.started|query\.rejected|note|draft|slack)$/.test(type)) {
+    const el = queryId ? document.querySelector(`[data-key="${queryId}"]`) : null;
+    if (el && store.state.current === sessionId && /^(query\.started|query\.rejected|note|draft|slack)$/.test(type)) {
       gsap.from(el, { y: -14, opacity: 0, duration: D(0.5), ease: "power3.out", clearProps: "all" });
     }
     return ev;
@@ -280,60 +279,66 @@ function createOnboarding() {
   // --- entrar y salir del modo demo -----------------------------------------------------------------------
 
   async function enterDemo() {
-    demo.restore = { hash: location.hash, filter: state.sessionFilter, search: $("#search").value };
+    demo.restore = { hash: location.hash, filter: store.state.sessionFilter, search: palette?.query || "" };
     api.useTransport(demoTransport);
     Object.assign(demo, { active: true, sessions: [], events: new Map(), nextId: 1, runs: new Map(), chain: Promise.resolve(), approval: null });
     demo.slack = { enabled: true, listening: true, analyzing: false, queued: 0, today: 0, max_per_day: 20,
       backup_poll_minutes: 15, recent: [], manual: null, last_error: null, listener_error: null, last_poll: Date.now() / 1000 };
 
-    // Lo real se va con una animación y queda el visor vacío, como recién instalado.
+    // Lo real se va con una animación y queda el visor vacío, como recién instalado. Lo que se anima es lo de
+    // Consola (sus pestañas y sus vistas); en las otras plantillas no hay nada que sacar.
     const out = [...document.querySelectorAll("#case-tabs > a")];
-    const main = [$("#sessions-view"), $("#settings-view"), $("#skills-view"), $("#knowledge-view")].filter((el) => !el.hidden);
+    const main = ["#sessions-view", "#settings-view", "#skills-view", "#knowledge-view"]
+      .map((sel) => $(sel)).filter((el) => el && !el.hidden);
     await gsap.timeline()
       .to(out, { x: -18, opacity: 0, duration: D(0.28), stagger: D(0.025), ease: "power2.in" })
       .to(main, { opacity: 0, y: 8, duration: D(0.25), ease: "power2.in" }, "<0.05");
 
-    if (cardModal.open) cardModal.close();
-    $("#search").value = "";
-    runSearch("");
-    state.sessionFilter = { origin: "all", errors: false, week: false };
-    state.sessions = [];
-    state.current = null;
+    if (cardModal?.open) cardModal.close();
+    palette?.setQuery("");
+    store.set("sessionFilter", { origin: "all", errors: false, week: false });
+    store.set("sessions", []);
+    store.set("current", null);
     location.hash = "#/sessions";
-    await openSession(null);
-    renderSessions();
+    await session.open(null);
     slackState();
     gsap.set([...out, ...main], { clearProps: "all" });
-    gsap.fromTo($("#sessions-view"), { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: D(0.4), ease: "power2.out", clearProps: "all" });
   }
 
   async function exitDemo() {
     if (!demo.active) return;
-    if (cardModal.open) cardModal.close();
+    if (cardModal?.open) cardModal.close();
     demo.active = false;
     api.useTransport(null);
     const { hash, filter, search } = demo.restore;
-    state.sessionFilter = filter;
-    state.current = null;
-    await loadSessions();
+    store.set("sessionFilter", filter);
+    store.set("current", null);
+    await session.loadSessions();
     history.replaceState(null, "", hash || "#/sessions");
-    const id = sessionFromHash() ?? state.sessions[0]?.id ?? null;
-    if (currentView() === "sessions" && sessionFromHash() == null && id != null) history.replaceState(null, "", `#/sessions/${id}`);
-    showView(currentView());
-    await openSession(id);
-    route();
-    slackPanel.refresh();
-    if (search) {
-      $("#search").value = search;
-      runSearch(search);
+    // La dirección no cambió de evento (replaceState no lo dispara): las plantillas vuelven a pintar a mano.
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    const id = router.current().session ?? store.state.sessions[0]?.id ?? null;
+    if (router.current().view === "sessions" && router.current().session == null && id != null) {
+      history.replaceState(null, "", `#/sessions/${id}`);
     }
-    gsap.from("#case-tabs > a", { x: -12, opacity: 0, duration: D(0.35), stagger: D(0.02), ease: "power2.out", clearProps: "all" });
+    await session.open(id);
+    slackPanel?.refresh?.();
+    if (search) palette?.setQuery?.(search);
+  }
+
+  // El caso de ejemplo: se crea la primera vez y se abre.
+  async function showCase() {
+    if (!demo.sessions.some((s) => s.id === CASE_ID)) {
+      addSession({ id: CASE_ID, name: "CASO-20431", card: "CASO-20431" });
+      await session.loadSessions();
+    }
+    await showSession(CASE_ID);
   }
 
   async function showSession(id) {
-    if (currentView() !== "sessions" || sessionFromHash() !== id) location.hash = `#/sessions/${id}`;
+    if (router.current().view !== "sessions" || router.current().session !== id) location.hash = `#/sessions/${id}`;
     const last = demo.events.get(id)?.at(-1)?.id || 0;
-    await waitFor(() => state.current === id && state.session.lastEventId >= last && $("#session-head .head-stats"));
+    await waitFor(() => store.state.current === id && store.state.session.lastEventId >= last && document.querySelector("[data-key]"));
   }
 
   async function goView(hash, ready) {
@@ -583,6 +588,33 @@ function createOnboarding() {
     },
   ];
 
+  // --- pasos por plantilla ---------------------------------------------------------------------------------
+
+  // La entrada y el cierre son iguales en todas; el medio lo escribe la plantilla montada en su tour(). Consola no
+  // declara tour() y sigue con su lista de siempre, que ya trae los dos.
+  const INTRO = STEPS[0];
+  const DONE = STEPS[STEPS.length - 1];
+
+  function stepsOf() {
+    const own = casebook.templates.def?.tour?.(guideApi);
+    return Array.isArray(own) && own.length ? [INTRO, ...own, DONE] : STEPS;
+  }
+
+  // Lo que la guía le presta a la plantilla para sus pasos: el caso de ejemplo, los guiones y la navegación.
+  const guideApi = {
+    caseId: CASE_ID,
+    slackId: SLACK_ID,
+    queries: Q,
+    play,
+    done,
+    emit,
+    showCase,
+    showSession,
+    goView,
+    waitFor,
+    approve: (approve = true) => resolveApproval(approve, false),
+  };
+
   // --- recorrido: velo con hueco, anillo y popover --------------------------------------------------------
 
   const tour = (() => {
@@ -614,12 +646,15 @@ function createOnboarding() {
     const nextBtn = $(".tour-next", root);
     const backBtn = $(".tour-back", root);
 
+    let list = STEPS; // los de esta guía: los de la plantilla montada, o los de Consola
     let index = -1;
     let busy = false;
     let target = null;
     const hole = { x: innerWidth / 2, y: innerHeight / 2, w: 0, h: 0 };
     const goal = { ...hole, px: 0, py: 0 };
-    const ease = { duration: D(0.6), ease: "power3.out" };
+    // El elenco sigue al elemento y al popover con quickTo: con movimiento reducido la duración no puede ser 0 (el
+    // tween no llegaría a aplicarse y el hueco se quedaría en el centro).
+    const ease = { duration: Math.max(0.02, D(0.6)), ease: "power3.out" };
     const holeTo = Object.fromEntries(["x", "y", "w", "h"].map((k) => [k, gsap.quickTo(hole, k, ease)]));
     const popTo = { x: gsap.quickTo(pop, "x", ease), y: gsap.quickTo(pop, "y", ease) };
 
@@ -663,7 +698,7 @@ function createOnboarding() {
 
     // Cada cuadro: el hueco sigue al elemento (que se mueve con el scroll o cuando llegan tarjetas) y el popover a él.
     function frame() {
-      const step = STEPS[index];
+      const step = list[index];
       if (!step) return;
       const el = step.target?.();
       if (el !== target) target = el;
@@ -695,24 +730,24 @@ function createOnboarding() {
     }
 
     async function go(i) {
-      if (busy || i < 0 || i >= STEPS.length) return;
+      if (busy || i < 0 || i >= list.length) return;
       busy = true;
       const first = index === -1;
-      const step = STEPS[i];
+      const step = list[i];
       const body = [...$(".tour-body", root).children];
       if (!first) await gsap.to(body, { opacity: 0, y: -6, duration: D(0.14), stagger: D(0.03), ease: "power1.in" });
       index = i;
       root.dataset.step = step.id;
       $(".tour-kicker", root).textContent = step.kicker;
-      $(".tour-count", root).textContent = `${i + 1} de ${STEPS.length}`;
+      $(".tour-count", root).textContent = `${i + 1} de ${list.length}`;
       $("#tour-title").textContent = step.title;
       $("#tour-text").textContent = step.text;
       $(".tour-hint", root).textContent = step.hint || "";
       $(".tour-hint", root).hidden = !step.hint;
       nextBtn.textContent = step.next || "Siguiente";
-      backBtn.hidden = i === 0 || i === STEPS.length - 1;
+      backBtn.hidden = i === 0 || i === list.length - 1;
       nextBtn.disabled = true;
-      gsap.to($(".tour-bar span", root), { scaleX: (i + 1) / STEPS.length, duration: D(0.6), ease: "power3.inOut" });
+      gsap.to($(".tour-bar span", root), { scaleX: (i + 1) / list.length, duration: D(0.6), ease: "power3.inOut" });
       try {
         await step.enter?.();
       } catch (err) {
@@ -729,17 +764,18 @@ function createOnboarding() {
 
     async function next() {
       if (busy) return;
-      const step = STEPS[index];
+      const step = list[index];
       if (step?.beforeNext) {
         nextBtn.disabled = true;
         await step.beforeNext();
-        if (STEPS[index] !== step) return; // la aprobación ya avanzó sola
+        if (list[index] !== step) return; // la aprobación ya avanzó sola
       }
-      if (index === STEPS.length - 1) return close(true);
+      if (index === list.length - 1) return close(true);
       go(index + 1);
     }
 
     async function open() {
+      list = stepsOf();
       index = -1;
       target = null;
       root.hidden = false;
@@ -759,7 +795,8 @@ function createOnboarding() {
       if (root.hidden) return;
       busy = true;
       persist(completed ? { completed: true } : { dismissed: true });
-      $("#onboarding-welcome").hidden = true;
+      const welcome = $("#onboarding-welcome");
+      if (welcome) welcome.hidden = true;
       await gsap.timeline()
         .to(pop, { opacity: 0, scale: 0.94, duration: D(0.25), ease: "power2.in" })
         .to([veil, ring, ".tour-badge"], { opacity: 0, duration: D(0.3) }, "<0.05");
@@ -785,26 +822,30 @@ function createOnboarding() {
       if (e.key === "ArrowLeft" && !backBtn.hidden) go(index - 1);
     });
 
-    return { open, next, step: () => STEPS[index] };
+    return { open, next, step: () => list[index] };
   })();
 
   // --- entrada --------------------------------------------------------------------------------------------
 
   async function start() {
     if (demo.active) return;
-    $("#onboarding-welcome").hidden = true;
+    const welcome = $("#onboarding-welcome");
+    if (welcome) welcome.hidden = true;
     await enterDemo();
     await tour.open();
   }
 
+  // La tarjeta de bienvenida es de Consola: en las otras plantillas la guía arranca desde su botón (o desde Ajustes).
   const welcome = $("#onboarding-welcome");
-  welcome.hidden = saved.completed === true || saved.dismissed === true;
-  $("#onboarding-start").addEventListener("click", start);
-  $("#onboarding-dismiss").addEventListener("click", () => {
-    persist({ dismissed: true });
-    gsap.to(welcome, { opacity: 0, height: 0, marginBottom: 0, paddingTop: 0, paddingBottom: 0, duration: D(0.3),
-      ease: "power2.in", onComplete: () => { welcome.hidden = true; gsap.set(welcome, { clearProps: "all" }); } });
-  });
+  if (welcome) {
+    welcome.hidden = saved.completed === true || saved.dismissed === true;
+    $("#onboarding-start").onclick = start;
+    $("#onboarding-dismiss").onclick = () => {
+      persist({ dismissed: true });
+      gsap.to(welcome, { opacity: 0, height: 0, marginBottom: 0, paddingTop: 0, paddingBottom: 0, duration: D(0.3),
+        ease: "power2.in", onComplete: () => { welcome.hidden = true; gsap.set(welcome, { clearProps: "all" }); } });
+    };
+  }
 
   return {
     start,

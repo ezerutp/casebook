@@ -208,6 +208,10 @@ const templates = (() => {
     get current() {
       return current?.id || null;
     },
+    // La definición registrada de la plantilla montada (la guía le pide su tour()).
+    get def() {
+      return current?.def || null;
+    },
     // La plantilla ya montada (su mount() terminó); null mientras cambia.
     get mounted() {
       return mounted;

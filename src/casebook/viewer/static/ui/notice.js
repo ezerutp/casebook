@@ -14,3 +14,13 @@ function notice(title, text, kind = "ok") {
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => (el.hidden = true), kind === "fail" ? 9000 : 4000);
 }
+
+// El motivo de una respuesta con error, en una línea.
+async function errorText(r) {
+  try {
+    const body = await r.json();
+    return typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+  } catch {
+    return `HTTP ${r.status}`;
+  }
+}

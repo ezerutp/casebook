@@ -2,6 +2,9 @@
 // ejecuciones, y el detalle Resultado / Consulta / Parámetros / JSON). queryCard() la arma; la plantilla decide dónde
 // va y conecta sus acciones (repetir, editar, fijar) con el núcleo.
 
+// Servicio por prefijo de tool (core/model.js). Los íconos están en core/icons.js.
+const { SERVICES, svcOf } = model;
+
 const QUERY_CARD = `<li class="card query">
   <div class="card-head">
     <span class="svc-icon" aria-hidden="true"></span>
