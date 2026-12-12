@@ -3,15 +3,40 @@
 // al instante, para mostrar «casebook está apagado». Los datos (/api/...) nunca se guardan: siempre van al servidor.
 // Se sirve en /sw.js para que su alcance sea todo el sitio. Solo se registra fuera de la máquina local (pwa.js).
 
-const CACHE = "casebook-shell";
+// El servidor (viewer/templates.py) pone la versión y los archivos de las plantillas: la versión cambia si cambia
+// cualquier archivo de la copia, así el navegador instala un worker nuevo y el activate borra la copia anterior.
+const VERSION = "__VERSION__";
+const CACHE = `casebook-shell-${VERSION}`;
 const SHELL = [
   "/",
   "/manifest.webmanifest",
-  "/static/styles.css",
+  "/static/base.css",
+  "__TEMPLATE_FILES__",
   "/static/pwa.js",
+  "/static/core/api.js",
+  "/static/core/prefs.js",
+  "/static/core/icons.js",
+  "/static/core/format.js",
+  "/static/core/model.js",
+  "/static/core/selectors.js",
+  "/static/core/store.js",
+  "/static/core/stream.js",
+  "/static/core/router.js",
+  "/static/core/actions.js",
+  "/static/core/session.js",
+  "/static/core/capabilities.js",
+  "/static/core/casebook.js",
   "/static/tooltip.js",
   "/static/rich-copy.js",
-  "/static/app.js",
+  "/static/ui/dom.js",
+  "/static/ui/result-table.js",
+  "/static/ui/notice.js",
+  "/static/ui/approval.js",
+  "/static/ui/query-detail.js",
+  "/static/ui/runs.js",
+  "/static/ui/conclusion.js",
+  "/static/ui/slack-card.js",
+  "/static/ui/popover.js",
   "/static/manual.js",
   "/static/settings.js",
   "/static/skills.js",
@@ -19,6 +44,8 @@ const SHELL = [
   "/static/slack.js",
   "/static/vendor/gsap.min.js",
   "/static/onboarding.js",
+  "/static/core/templates.js",
+  "/static/start.js",
   "/static/favicon.svg",
   "/static/apple-touch-icon.png",
   "/static/icon-192.png",

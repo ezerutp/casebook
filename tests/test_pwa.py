@@ -16,9 +16,9 @@ def client(tmp_path):
     return TestClient(create_app(Store(tmp_path / "t.db"), Config()))
 
 
-def shell() -> list[str]:
-    """Lo que guarda el service worker (SHELL en sw.js)."""
-    text = (STATIC / "sw.js").read_text()
+def shell(client) -> list[str]:
+    """Lo que guarda el service worker (SHELL en el sw.js que arma el servidor)."""
+    text = client.get("/sw.js").text
     block = re.search(r"const SHELL = \[(.*?)\];", text, re.S).group(1)
     return re.findall(r'"([^"]+)"', block)
 
@@ -41,24 +41,25 @@ def test_manifest(client):
 
 def test_la_copia_existe_y_esta_completa(client):
     """Todo lo que guarda el worker existe, y no falta ningún script, estilo o ícono que carga el visor."""
-    paths = shell()
+    paths = shell(client)
     for path in paths:
         assert client.get(path).status_code == 200, path
-    html = (STATIC / "index.html").read_text()
+    html = client.get("/").text
     used = set(re.findall(r'(?:src|href)="(/(?:static/[^"#]+|manifest\.webmanifest))"', html))
+    used |= set(re.findall(r'"(/static/templates/[^"]+)"', html))  # los estilos de cada plantilla (JSON de arranque)
     assert used - set(paths) == set(), "agrega a SHELL en sw.js lo que carga index.html"
 
 
-def test_el_visor_enlaza_el_manifest_y_carga_pwa_primero():
-    html = (STATIC / "index.html").read_text()
+def test_el_visor_enlaza_el_manifest_y_carga_pwa_primero(client):
+    html = client.get("/").text
     assert '<link rel="manifest" href="/manifest.webmanifest">' in html
     scripts = re.findall(r'<script src="([^"]+)"', html)
     assert scripts[0] == "/static/pwa.js"  # app.js lo usa al arrancar
     assert 'id="down"' in html and 'id="down-retry"' in html
 
 
-def test_los_datos_no_se_guardan():
-    text = (STATIC / "sw.js").read_text()
+def test_los_datos_no_se_guardan(client):
+    text = client.get("/sw.js").text
     assert 'url.pathname.startsWith("/api/")' in text
-    assert not any(p.startswith("/api/") for p in shell())
+    assert not any(p.startswith("/api/") for p in shell(client))
     json.loads((STATIC / "manifest.webmanifest").read_text())

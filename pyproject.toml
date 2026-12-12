@@ -44,3 +44,6 @@ packages = ["src/casebook"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "browser: pruebas del visor en Chromium (playwright install chromium); se saltan si falta",
+]

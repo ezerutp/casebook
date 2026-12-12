@@ -1,0 +1,190 @@
+"""El motor de plantillas en el navegador: cambiar de plantilla en caliente (sin recargar, conservando sesión,
+elegida y stream), el aviso a otros visores por SSE y por pedidos, ?template=, el corte a Consola en el celular, el
+selector de Ajustes y que unmount no deje nada vivo.
+
+El visor se sirve desde una copia de static/ con una plantilla extra de prueba (nunca está en el repo).
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+
+import httpx
+import pytest
+
+from casebook import config
+from casebook.viewer import app as viewer_app
+from casebook.viewer import templates
+from test_browser_viewer import DESKTOP, MOBILE, chromium, make_viewer, open_page, row  # noqa: F401 (fixtures)
+from viewer_browser import Q_USERS
+
+pytestmark = pytest.mark.browser
+
+PRUEBA_JS = """
+casebook.templates.register({
+  id: "prueba",
+  mount(root, ctx) {
+    root.innerHTML = `<main class="prueba"><h1 class="p-title"></h1><ol class="p-queries"></ol></main>`;
+    window.pruebaMounts = (window.pruebaMounts || 0) + 1;
+    window.pruebaTicks = 0;
+    ctx.lifetime.every(() => (window.pruebaTicks += 1), 20);
+    ctx.lifetime.listen(document, "prueba-ping", () => (window.pruebaPings = (window.pruebaPings || 0) + 1));
+    const draw = () => {
+      const s = ctx.store.state;
+      const current = s.sessions.find((x) => x.id === s.current);
+      root.querySelector(".p-title").textContent = current ? current.name : "sin sesión";
+      root.querySelector(".p-queries").replaceChildren(...[...s.session.queries.values()].map((q) => {
+        const li = document.createElement("li");
+        li.dataset.key = q.id;
+        li.dataset.status = q.status;
+        li.textContent = q.purpose;
+        return li;
+      }));
+    };
+    ctx.lifetime.onEnd(ctx.store.subscribe(draw));
+    draw();
+  },
+  unmount() {
+    window.pruebaUnmounts = (window.pruebaUnmounts || 0) + 1;
+  },
+});
+"""
+
+
+@pytest.fixture
+def static_copy(tmp_path, monkeypatch):
+    copy = tmp_path / "static"
+    shutil.copytree(viewer_app.STATIC, copy)
+    folder = copy / "templates" / "prueba"
+    folder.mkdir()
+    (folder / "template.js").write_text(PRUEBA_JS)
+    (folder / "layout.css").write_text(".prueba { padding: 24px; grid-column: 1 / -1; grid-row: 1 / -1; }\n")
+    (folder / "manifest.json").write_text(json.dumps({
+        "id": "prueba", "name": "Prueba", "description": "Solo para las pruebas.", "engine": 1,
+        "modes": ["dark", "light"], "mobile": False, "css": ["layout.css"], "js": ["template.js"],
+        "themeColor": {"dark": "#101010", "light": "#fafafa"}}))
+    monkeypatch.setattr(viewer_app, "STATIC", copy)
+    monkeypatch.setattr(templates, "STATIC", copy)
+    return copy
+
+
+@pytest.fixture
+def viewer(static_copy, tmp_path, monkeypatch):
+    yield from make_viewer(tmp_path, monkeypatch)
+
+
+def choose(viewer, template):
+    """Guarda la plantilla como lo hace Ajustes desde otro dispositivo."""
+    r = httpx.put(f"{viewer.url}/api/settings", json={"values": {"viewer.template": template}},
+                  headers={"x-casebook-viewer": "1"})
+    assert r.status_code == 200, r.text
+
+
+def mounted(page, template, timeout=10000):
+    page.wait_for_function(f"casebook.templates.mounted === {json.dumps(template)}", timeout=timeout)
+
+
+def test_cambio_en_caliente_conserva_sesion_elegida_y_stream(open_page, viewer):
+    page = open_page(f"/#/sessions/{viewer.ids['current']}/{Q_USERS}")
+    page.wait_for_selector("#conn.live")
+    page.evaluate("window.sinRecargar = true")
+
+    choose(viewer, "prueba")  # este mismo visor se entera por el SSE
+    mounted(page, "prueba")
+    assert page.evaluate("window.sinRecargar") is True
+    assert page.evaluate("document.documentElement.dataset.template") == "prueba"
+    css = page.evaluate("[...document.querySelectorAll('link[data-template-css]')].map((l) => l.getAttribute('href'))")
+    assert css == ["/static/templates/prueba/layout.css"]  # los estilos de Consola se fueron
+    assert page.locator("#timeline").count() == 0  # el marcado de Consola también
+    assert page.locator(".p-title").inner_text() == "SUP-1042"
+    assert page.locator(".p-queries li").count() == 3
+
+    # El stream sigue: un evento nuevo llega a la plantilla nueva.
+    viewer.store.add_event(viewer.ids["current"], "query.started", {
+        "tool": "os_count", "params": {"env": "prod", "index": "x-*"}, "query": "", "purpose": "En vivo"}, "live00000001")
+    page.wait_for_function("document.querySelectorAll('.p-queries li').length === 4")
+
+    choose(viewer, "consola")
+    mounted(page, "consola")
+    assert page.evaluate("window.sinRecargar") is True
+    assert page.evaluate("window.pruebaUnmounts") == 1
+    # Nada de la plantilla anterior sigue vivo: ni su reloj, ni lo que escuchaba en document, ni su suscripción.
+    ticks = page.evaluate("window.pruebaTicks")
+    page.wait_for_timeout(200)
+    assert page.evaluate("window.pruebaTicks") == ticks
+    page.evaluate("document.dispatchEvent(new Event('prueba-ping'))")
+    assert page.evaluate("window.pruebaPings || 0") == 0
+    # La sesión y la consulta elegida siguen, y el evento en vivo también está.
+    page.locator(f"#cards > li[data-key='{Q_USERS}']").wait_for(state="visible")
+    assert page.url.endswith(f"/{Q_USERS}")
+    row(page, "live00000001").wait_for()
+    assert page.errors == []
+
+
+def test_volver_a_consola_no_duplica_listeners(open_page, viewer):
+    """Consola montada dos veces: ⌘K abre la paleta una vez y el reloj de la cabecera no se duplica."""
+    page = open_page()
+    choose(viewer, "prueba")
+    mounted(page, "prueba")
+    choose(viewer, "consola")
+    mounted(page, "consola")
+    alive = page.evaluate("lifetime.alive")
+    assert alive["aborted"] is False
+    page.keyboard.press("Control+k")
+    page.locator("#palette").wait_for(state="visible")
+    page.keyboard.press("Escape")
+    page.locator("#palette").wait_for(state="hidden")
+    # Mismos relojes que en el primer montaje.
+    first = open_page().evaluate("lifetime.alive")
+    assert alive == first
+    assert page.errors == []
+
+
+def test_otro_visor_por_pedidos_y_la_pestana_con_template_no_cambia(open_page, viewer):
+    def hold_stream(page):  # headers de SSE y nada más: el visor pasa a pedir /api/events
+        page.route("**/api/stream*", lambda route: route.fulfill(status=200, headers={"content-type": "text/event-stream"}, body=""))
+
+    polling = open_page(before=hold_stream)
+    polling.wait_for_function("(document.querySelector('#conn').dataset.tip || '').includes('consultas periódicas')", timeout=15000)
+    pinned = open_page("/?template=consola")
+    choose(viewer, "prueba")
+    mounted(polling, "prueba", timeout=15000)
+    pinned.wait_for_timeout(1500)
+    assert pinned.evaluate("casebook.templates.current") == "consola"
+    assert polling.errors == [] and pinned.errors == []
+
+
+def test_arranca_con_la_elegida_y_en_el_celular_usa_consola(open_page, viewer):
+    choose(viewer, "prueba")
+    desktop = open_page(viewport=DESKTOP)
+    mounted(desktop, "prueba")
+    assert desktop.evaluate("document.documentElement.dataset.template") == "prueba"
+    phone = open_page(viewport=MOBILE)
+    mounted(phone, "consola")
+    phone.locator("#m-cases").wait_for(state="visible")
+    assert desktop.errors == [] and phone.errors == []
+
+
+def test_achicar_la_ventana_cambia_a_consola_y_vuelve(open_page, viewer):
+    choose(viewer, "prueba")
+    page = open_page(viewport=DESKTOP)
+    mounted(page, "prueba")
+    page.set_viewport_size(MOBILE)
+    mounted(page, "consola")
+    page.set_viewport_size(DESKTOP)
+    mounted(page, "prueba")
+    assert page.evaluate("window.pruebaMounts") == 2
+    assert page.errors == []
+
+
+def test_el_selector_de_ajustes_guarda_y_monta(open_page, viewer):
+    page = open_page("/#/settings/apariencia")
+    picker = page.locator("[data-cap='template-picker']")
+    picker.scroll_into_view_if_needed()
+    assert picker.locator(".template-card").count() == 2
+    assert picker.locator(".template-card[aria-checked='true']").get_attribute("data-template") == "consola"
+    picker.locator(".template-card[data-template='prueba']").click()
+    mounted(page, "prueba")
+    assert 'template = "prueba"' in config.CONFIG_PATH.read_text()
+    assert page.errors == []

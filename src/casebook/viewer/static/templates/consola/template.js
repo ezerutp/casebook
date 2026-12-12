@@ -1,181 +1,322 @@
-// Visor sin build («Consola»): casos como pestañas arriba, la lista de consultas de la sesión elegida a la izquierda
-// y la consulta elegida en el inspector de la derecha, actualizado por SSE. ⌘K abre la paleta (casos, búsqueda y
-// comandos); la barra de estado de abajo junta conexiones, Slack y «seguir activa».
+// Plantilla C · Consola: casos como pestañas arriba, la lista de consultas de la sesión elegida a la izquierda y la
+// consulta elegida en el inspector de la derecha, actualizado en vivo. ⌘K abre la paleta (casos, búsqueda y
+// comandos); la barra de estado de abajo junta conexiones, Slack y «seguir activa». Se registra en el motor
+// (core/templates.js): mount arma su marcado en #app y conecta todo; lo que escucha en document o window va por
+// lifetime, así unmount no deja nada vivo.
 
-const $ = (sel, root = document) => root.querySelector(sel);
+const CONSOLA_MARKUP = `<header class="topbar">
+  <a class="logo" href="#/sessions" aria-label="casebook · sesiones"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 20H2z" fill="currentColor"/></svg></a>
+  <nav class="case-tabs" id="case-tabs" aria-label="Casos abiertos"></nav>
+  <button class="tab-add" id="tab-add" aria-label="Abrir otro caso" data-tip="Abrir otro caso (⌘K)"><span class="btn-icon" data-icon="plus" aria-hidden="true"></span></button>
+  <span class="grow"></span>
+  <button class="cmdk" id="cmdk-open" aria-haspopup="dialog" aria-controls="palette"><span class="btn-icon" data-icon="os" aria-hidden="true"></span><span class="cmdk-text">Ir a caso, consulta o comando…</span><kbd class="cmdk-key">⌘K</kbd></button>
+</header>
 
-// Tema elegido en Ajustes (solo este navegador). Sin elección, oscuro: el de la Consola. «Sistema» sigue al modo
-// claro u oscuro del sistema operativo.
-const THEME_KEY = "casebook-theme";
-const THEME_COLORS = { light: "#f6f6f7", dark: "#0a0a0b" };
-function applyTheme(theme) {
-  const forced = theme === "light" || theme === "dark";
-  if (forced) document.documentElement.dataset.theme = theme;
-  else delete document.documentElement.dataset.theme;
-  // La barra del sistema en el teléfono: el color del tema elegido, o el de cada modo si sigue al sistema.
-  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
-    const mode = /dark/.test(meta.media) ? "dark" : "light";
-    meta.content = THEME_COLORS[forced ? theme : mode];
-  });
-}
-function storedTheme() {
-  try {
-    const theme = localStorage.getItem(THEME_KEY);
-    return ["system", "light", "dark"].includes(theme) ? theme : "dark";
-  } catch {
-    return "dark";
-  }
-}
-applyTheme(storedTheme());
+<nav class="rail" aria-label="Secciones">
+  <a href="#/sessions" class="nav-item" data-view="sessions" aria-current="page" data-tip="Sesiones" data-tip-place="right">
+    <span class="nav-icon" data-icon="sessions" aria-hidden="true"></span><span class="nav-label">Sesiones</span><span class="nav-count" id="session-count" hidden></span>
+  </a>
+  <a href="#/knowledge" class="nav-item" data-view="knowledge" data-cap="knowledge" data-tip="Conocimiento" data-tip-place="right">
+    <span class="nav-icon" data-icon="db" aria-hidden="true"></span><span class="nav-label">Conocimiento</span>
+  </a>
+  <a href="#/skills" class="nav-item" data-view="skills" data-cap="skills" data-tip="Skills" data-tip-place="right">
+    <span class="nav-icon" data-icon="skills" aria-hidden="true"></span><span class="nav-label">Skills</span><span class="nav-badge" id="skills-badge" hidden></span>
+  </a>
+  <a href="#/settings" class="nav-item" data-view="settings" data-cap="settings" data-tip="Ajustes" data-tip-place="right">
+    <span class="nav-icon" data-icon="settings" aria-hidden="true"></span><span class="nav-label">Ajustes</span>
+  </a>
+</nav>
 
-// Íconos simples (trazo con currentColor) y servicio por prefijo de tool.
-const svg = (body) =>
-  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
-const ICONS = {
-  os: svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>'),
-  cw: svg('<path d="M17.5 19a4.5 4.5 0 0 0 .5-8.97A6 6 0 0 0 6.34 9.5 4 4 0 0 0 6.5 19z"/><path d="M9 15h6M9 12.5h4"/>'),
-  db: svg('<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>'),
-  note: svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
-  draft: svg('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/>'),
-  health: svg('<path d="M3 12h4l3-7 4 14 3-7h4"/>'),
-  sessions: svg('<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>'),
-  copy: svg('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>'),
-  refresh: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>'),
-  clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
-  warn: svg('<path d="M12 3 2 21h20z"/><path d="M12 10v4M12 17.5v.5"/>'),
-  external: svg('<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v6H4V6h6"/>'),
-  download: svg('<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>'),
-  upload: svg('<path d="M12 16V5M7 9.5l5-5 5 5M5 20h14"/>'),
-  team: svg('<circle cx="9" cy="8" r="3"/><path d="M3 19c0-3 2.7-5 6-5s6 2 6 5"/><path d="M16 5.5a3 3 0 0 1 0 5M18 14c1.8.6 3 2.4 3 5"/>'),
-  settings: svg('<path d="M4 7h16M4 17h16"/><circle cx="15" cy="7" r="2.5" fill="var(--panel)"/><circle cx="9" cy="17" r="2.5" fill="var(--panel)"/>'),
-  terminal: svg('<path d="m5 7 5 5-5 5M12 17h7"/>'),
-  skills: svg('<path d="M13 2 4 14h8l-1 8 9-12h-8z"/>'),
-  link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
-  close: svg('<path d="M6 6l12 12M18 6 6 18"/>'),
-  trash: svg('<path d="M4 7h16M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
-  slack: svg('<path d="M10 3 8 21M16 3l-2 18M4 8.5h16M3.5 15.5h16"/>'),
-  ok: svg('<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16 9.8"/>'),
-  fail: svg('<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>'),
-  unknown: svg('<circle cx="12" cy="12" r="9"/><path d="M9.6 9.5a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2-2.4 3.5M12 17h.01"/>'),
-  chevron: svg('<path d="m9 6 6 6-6 6"/>'),
-  pin: svg('<path d="M9 4h6l-1 6 4 4H6l4-4z"/><path d="M12 14v7"/>'),
-  edit: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>'),
-  plus: svg('<path d="M12 5v14M5 12h14"/>'),
-  user: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>'),
-  spark: svg('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>'),
-};
-const SERVICES = { os: "OpenSearch", cw: "CloudWatch", db: "MySQL" };
-const svcOf = (tool) => ({ os_: "os", cw_: "cw", db_: "db" })[tool?.slice(0, 3)] || null;
-const emptyStats = () => Object.fromEntries(Object.keys(SERVICES).map((k) => [k, { total: 0, running: 0, error: 0, rejected: 0, cost: 0 }]));
+<main>
+  <section id="onboarding-welcome" class="guide-welcome" aria-labelledby="guide-welcome-title" hidden>
+    <div><h2 id="guide-welcome-title">Tu primera investigación, paso a paso</h2>
+    <p>Recorre el visor con un caso de ejemplo: cómo llegan las consultas, lo que cuestan y dónde queda la respuesta. Tus sesiones vuelven al terminar.</p></div>
+    <button id="onboarding-start" class="primary" data-cap="guide">Empezar guía</button>
+    <button id="onboarding-dismiss" class="ghost">Ahora no</button>
+  </section>
+  <div id="sessions-view" class="console">
+    <section class="m-cases" id="m-cases" aria-labelledby="m-cases-title">
+      <header class="m-cases-head">
+        <svg class="m-logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 20H2z" fill="currentColor"/></svg>
+        <h1 id="m-cases-title">Casos</h1>
+        <span class="grow"></span>
+        <button class="m-fab" id="m-palette" aria-label="Comandos y búsqueda en todas las sesiones"><span class="btn-icon" data-icon="plus" aria-hidden="true"></span></button>
+      </header>
+      <label class="m-search"><span class="btn-icon" data-icon="os" aria-hidden="true"></span>
+        <input type="search" id="m-search" placeholder="Buscar caso, consulta o nota" aria-label="Buscar caso, consulta o nota" enterkeyhint="search" autocomplete="off" spellcheck="false"></label>
+      <div class="m-chips" id="m-chips" role="group" aria-label="Filtrar casos"></div>
+      <div class="m-list" id="m-list"></div>
+    </section>
+    <section class="list-col" aria-label="Consultas de la sesión">
+      <div class="m-nav">
+        <a class="m-back" href="#/sessions"><span class="btn-icon" data-icon="chevron" aria-hidden="true"></span>Casos</a>
+        <span class="grow"></span>
+        <button class="m-more" id="m-more" aria-label="Acciones de la sesión" aria-expanded="false">⋯</button>
+      </div>
+      <header class="session-head" id="session-head">
+        <p class="empty">Todavía no hay sesiones. Pídele a Claude que investigue un caso, por ejemplo: «Investiga <span class="card-example">CASO-1234</span>». Aquí verás las consultas y los hallazgos.</p>
+      </header>
+      <div class="list-scroll" id="list-scroll">
+        <div class="th" aria-hidden="true"><span></span><span>svc</span><span>env</span><span>consulta</span><span class="n">filas</span><span class="n">ms</span><span class="n">hora</span></div>
+        <p class="filtered-empty" id="filtered-empty" hidden>Ninguna consulta coincide con el filtro.</p>
+        <ol class="timeline" id="timeline" aria-label="Consultas y notas"></ol>
+      </div>
+      <footer class="conclusion" id="conclusion" hidden data-cap="conclusion">
+        <div class="conc-head">
+          <button class="conc-label link-plain" data-tip="Ver la nota completa"><span>Conclusión</span> · <span class="conc-kind"></span></button>
+          <span class="grow"></span>
+          <button class="ghost conc-copy" data-target="jira" data-cap="copy-jira" data-tip="Copiar con formato para pegar en un comentario de Jira"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>jira</span></button>
+          <button class="ghost conc-copy" data-target="slack" data-cap="copy-slack" data-tip="Copiar con formato para pegar en Slack"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>slack</span></button>
+        </div>
+        <p class="conc-text"></p>
+      </footer>
+      <button class="primary m-new-query" id="m-new-query"><span class="btn-icon" data-icon="spark" aria-hidden="true"></span><span>Nueva consulta</span></button>
+      <div class="col-resize" id="list-resize" role="separator" aria-orientation="vertical" tabindex="0"
+           aria-label="Ancho de la lista" data-tip="Arrastra para cambiar el ancho · doble clic: el de siempre" data-tip-place="right"></div>
+    </section>
+    <section class="inspector" id="inspector" aria-label="Detalle">
+      <div class="m-nav">
+        <button class="m-back" id="m-back-case"><span class="btn-icon" data-icon="chevron" aria-hidden="true"></span><span class="m-back-label">Caso</span></button>
+      </div>
+      <div class="inspector-empty" id="inspector-empty"><p class="empty">Elige una consulta de la lista para ver su resultado.</p></div>
+      <ul class="cards" id="cards"></ul>
+      <aside class="summary" id="summary" aria-label="Resumen de la sesión" hidden>
+        <h2 class="summary-title">Resumen de la sesión</h2>
+        <section class="panel" id="sum-stats"><h2>Gastos por servicio</h2><div class="stats" aria-label="Llamadas por servicio"></div></section>
+        <section class="panel thread-panel" id="sum-thread" hidden>
+          <h2><span class="btn-icon" data-icon="slack" aria-hidden="true"></span>Hilo de Slack</h2>
+          <p class="thread-hint">Lee las respuestas nuevas del hilo y, si hay algo, las analiza en esta sesión.</p>
+          <button class="slack-latest thread-check"><span class="btn-icon" data-icon="slack" aria-hidden="true"></span><span class="label">Revisar respuestas del hilo</span></button>
+          <div class="thread-status" aria-live="polite" hidden></div>
+        </section>
+        <section class="panel" id="sum-notes" hidden>
+          <h2>Conclusiones</h2>
+          <ul class="sum-notes"></ul>
+        </section>
+        <section class="panel" id="sum-draft" hidden>
+          <h2>Borrador para <span class="draft-card"></span></h2>
+          <p class="sum-draft-text"></p>
+          <div class="sum-actions">
+            <button class="copy-draft" data-target="jira" data-tip="Copiar con formato para pegar en un comentario de Jira"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Jira</span></button>
+            <button class="copy-draft" data-target="slack" data-tip="Copiar con formato para pegar en Slack"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Slack</span></button>
+            <button class="ghost see-draft">Ver completo</button>
+          </div>
+        </section>
+        <section class="panel" id="sum-sources" hidden>
+          <h2>Fuentes consultadas</h2>
+          <ul class="sum-sources"></ul>
+        </section>
+      </aside>
+    </section>
+  </div>
 
+</main>
+
+<footer class="statusbar" aria-label="Estado">
+  <button class="sb-conns" id="sb-conns" data-cap="connections" aria-expanded="false" aria-controls="conn-pop" data-tip="Estado de las conexiones"></button>
+  <button class="sb-msum" id="sb-msum" aria-controls="conn-pop"><span class="sb-dot" aria-hidden="true"></span><span class="sb-msum-text">conexiones</span></button>
+  <span class="sb-when"><span id="conn-when"></span><button class="icon-btn" id="recheck" data-cap="recheck" data-tip="Revisar las conexiones ahora" aria-label="Revisar las conexiones ahora"></button></span>
+  <span class="grow"></span>
+  <button class="sb-item sb-remote" id="sb-remote" data-cap="remote" aria-expanded="false" aria-controls="remote-pop" hidden><span class="sb-dot" aria-hidden="true"></span><span class="sb-remote-text">remoto</span><span class="sb-remote-state"></span></button>
+  <button class="sb-item sb-slack" id="sb-slack" data-cap="slack" aria-expanded="false" aria-controls="slack-pop" hidden><span class="sb-dot" aria-hidden="true"></span><span class="sb-slack-text">slack</span></button>
+  <label class="sb-item sb-follow" data-tip="Cuando empieza o se retoma una sesión (tuya o de un análisis de Slack), el visor salta a ella.&#10;Desmárcalo para quedarte en la que estás leyendo." data-tip-place="top"><input type="checkbox" id="follow" checked data-cap="follow"><span>seguir activa</span></label>
+  <span class="sb-item sb-version"><span class="dot" id="conn" data-cap="live" data-tip="Conexión en vivo con el servidor"></span><span id="version" data-cap="version"></span></span>
+</footer>
+
+<div class="popover conn-pop" id="conn-pop" hidden>
+  <section class="conn-panel" aria-labelledby="conn-title">
+    <div class="conn-head">
+      <span class="conn-title" id="conn-title">Conexiones</span>
+      <span class="conn-summary" id="conn-summary"></span>
+    </div>
+    <div class="conn-body" id="conn-body">
+      <ul class="conn-list" id="conn-list"><li class="conn-empty">Sin chequeos todavía.</li></ul>
+    </div>
+  </section>
+</div>
+
+<div class="popover remote-pop" id="remote-pop" hidden>
+  <section class="conn-panel remote-panel" aria-labelledby="remote-title">
+    <div class="conn-head"><span class="conn-title" id="remote-title">Acceso remoto</span><span class="conn-when" id="remote-when"></span></div>
+    <p class="remote-status" id="remote-status" aria-live="polite"></p>
+    <div class="remote-link" id="remote-link" hidden><code></code></div>
+    <p class="remote-warn" id="remote-warn" hidden></p>
+    <div class="remote-actions">
+      <button class="primary" id="remote-copy" hidden><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Copiar link</span></button>
+      <button class="danger" id="remote-stop" hidden>Apagar</button>
+      <button class="primary" id="remote-start" hidden><span class="btn-icon" data-icon="external" aria-hidden="true"></span><span>Encender</span></button>
+    </div>
+  </section>
+</div>
+
+<div class="popover slack-pop" id="slack-pop" hidden>
+  <section class="conn-panel slack-panel" id="slack-panel" aria-labelledby="slack-title" hidden>
+    <div class="conn-head">
+      <span class="conn-title" id="slack-title">Slack</span>
+      <span class="slack-light" id="slack-light" aria-hidden="true"></span>
+      <span class="conn-when" id="slack-when"></span>
+      <button class="switch" role="switch" id="slack-toggle" aria-checked="false" aria-label="Vigilar el canal de soporte"></button>
+    </div>
+    <div class="conn-body" id="slack-body">
+      <p class="slack-status" id="slack-status" aria-live="polite"></p>
+      <div id="slack-alert"></div>
+      <button class="slack-latest" id="slack-latest" data-tip="Busca el último pedido del canal y lo analiza, aunque la vigilancia esté apagada.&#10;Si ya está analizado, te lleva a su sesión."><span class="btn-icon" data-icon="spark" aria-hidden="true"></span><span class="label">Analizar el último mensaje</span></button>
+      <button class="slack-pick" id="slack-pick" data-tip="Elige un día y, de los mensajes de ese día, cuál analizar (o volver a analizar)."><span class="btn-icon" data-icon="clock" aria-hidden="true"></span><span>Elegir un mensaje…</span></button>
+      <div class="slack-status" id="slack-manual" aria-live="polite" hidden></div>
+    </div>
+  </section>
+</div>
+
+<dialog id="palette" class="palette" aria-label="Ir a caso, consulta o comando">
+  <div class="pal-input">
+    <span class="btn-icon" data-icon="os" aria-hidden="true"></span>
+    <input type="search" id="search" data-cap="global-search" class="search" placeholder="Busca un caso, texto en las sesiones o un comando" aria-label="Buscar casos, consultas y comandos" autocomplete="off" spellcheck="false">
+    <kbd>esc</kbd>
+  </div>
+  <div class="pal-body">
+    <ul class="pal-commands" id="pal-commands" aria-label="Comandos"></ul>
+    <div class="session-filters" data-cap="session-filter">
+      <div class="seg" role="group" aria-label="Origen de la sesión">
+        <button class="seg-btn" data-origin="all" aria-pressed="true"><span>Todas</span><span class="count"></span></button>
+        <button class="seg-btn" data-origin="card" aria-pressed="false"><span class="label">Cards</span><span class="count"></span></button>
+        <button class="seg-btn" data-origin="slack" aria-pressed="false"><span class="btn-icon" data-icon="slack" aria-hidden="true"></span><span>Slack</span><span class="count"></span></button>
+      </div>
+      <div class="refine" role="group" aria-label="Refinar">
+        <button class="chip-toggle" data-refine="errors" aria-pressed="false"><span class="btn-icon" data-icon="warn" aria-hidden="true"></span>Con errores</button>
+        <button class="chip-toggle" data-refine="week" aria-pressed="false"><span class="btn-icon" data-icon="clock" aria-hidden="true"></span>Esta semana</button>
+      </div>
+    </div>
+    <nav id="sessions" aria-label="Sesiones" data-cap="session-list"></nav>
+    <div class="pager" id="session-pager" hidden>
+      <button class="ghost" id="pager-prev" aria-label="Página anterior">‹</button>
+      <span id="pager-info" aria-live="polite"></span>
+      <button class="ghost" id="pager-next" aria-label="Página siguiente">›</button>
+    </div>
+    <nav id="search-results" aria-label="Resultados de búsqueda" hidden></nav>
+  </div>
+  <div class="pal-foot"><span><kbd>↑</kbd><kbd>↓</kbd> moverse</span><span><kbd>↵</kbd> abrir</span><span><kbd>esc</kbd> cerrar</span></div>
+</dialog>
+
+<dialog id="card-modal" class="card-modal" aria-label="Consulta citada">
+  <div class="modal-bar">
+    <button class="ghost modal-goto">Ver en el timeline</button>
+    <button class="icon-btn modal-close" aria-label="Cerrar" data-icon="close"></button>
+  </div>
+  <ul class="modal-body"></ul>
+</dialog>
+<dialog id="slack-enable-modal" class="card-modal slack-enable-modal" aria-labelledby="slack-enable-title">
+  <div class="modal-bar">
+    <h2 id="slack-enable-title">Activar vigilancia de Slack</h2>
+    <button class="icon-btn modal-close" aria-label="Cerrar" data-icon="close"></button>
+  </div>
+  <div class="modal-body">
+    <p class="modal-desc">
+      Selecciona desde qué momento deseas comenzar a monitorear los mensajes del canal:
+    </p>
+    <div class="slack-lookback-options" role="radiogroup" aria-label="Momento de inicio">
+      <label class="lookback-option">
+        <input type="radio" name="slack-lookback" value="0" checked>
+        <div class="option-content">
+          <span class="option-title">⚡ Solo tiempo real (Recomendado)</span>
+          <span class="option-desc">Analiza únicamente los mensajes nuevos que lleguen a partir de ahora.</span>
+        </div>
+      </label>
+      <label class="lookback-option lookback-option-custom">
+        <input type="radio" name="slack-lookback" value="custom">
+        <div class="option-content">
+          <span class="option-title">🕒 Mensajes anteriores</span>
+          <span class="option-desc">
+            Analizar mensajes recibidos en las últimas
+            <span class="lookback-input-group">
+              <input type="number" id="slack-custom-hours" min="1" max="24" value="1" step="1" aria-label="Horas hacia atrás">
+              <span class="unit">horas</span>
+            </span>
+            (mínimo 1 h, máximo 24 h).
+          </span>
+          <div class="quick-presets">
+            <button type="button" class="chip-preset" data-hours="1">1h</button>
+            <button type="button" class="chip-preset" data-hours="2">2h</button>
+            <button type="button" class="chip-preset" data-hours="3">3h</button>
+            <button type="button" class="chip-preset" data-hours="6">6h</button>
+            <button type="button" class="chip-preset" data-hours="12">12h</button>
+            <button type="button" class="chip-preset" data-hours="24">24h</button>
+          </div>
+        </div>
+      </label>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="ghost modal-cancel">Cancelar</button>
+      <button type="button" class="primary modal-confirm">Activar vigilancia</button>
+    </div>
+  </div>
+</dialog>
+<template id="tpl-draft">
+  <li class="card draft">
+    <div class="card-head">
+      <span class="svc-icon" aria-hidden="true"></span>
+      <span class="purpose">Borrador para <span class="draft-card"></span></span>
+      <span class="meta">no publicado</span>
+      <button class="draft-history" hidden data-cap="draft-history" aria-haspopup="dialog">Editado</button>
+      <button class="copy-draft" data-target="jira" data-tip="Copiar con formato para pegar en un comentario de Jira"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Jira</span></button>
+      <button class="copy-draft" data-target="slack" data-tip="Copiar con formato para pegar en Slack"><span class="btn-icon" data-icon="copy" aria-hidden="true"></span><span>Slack</span></button>
+      <time></time>
+    </div>
+    <p class="note-text"></p>
+  </li>
+</template>
+
+<template id="tpl-note">
+  <li class="card note">
+    <div class="card-head">
+      <span class="svc-icon" aria-hidden="true"></span>
+      <span class="purpose">Nota de Claude</span>
+      <time></time>
+    </div>
+    <p class="note-text"></p>
+  </li>
+</template>
+`;
+
+// Servicio por prefijo de tool (core/model.js). Los íconos están en core/icons.js.
+const { SERVICES, svcOf } = model;
+
+// Lo del visor (meta, sesiones, filtro, pestañas, sesión abierta y tarjeta elegida) vive en core/store.js, que
+// avisa cada cambio; state lo expone con el mismo nombre. Lo demás es de cómo dibuja Consola.
+const STORE_KEYS = ["meta", "sessions", "sessionFilter", "tabs", "current", "selected", "analyzingSession"];
 const state = {
-  meta: { version: "", jira_base_url: null, systems: [] },
-  sessions: [],
-  // Origen (todas, cards o Slack) y refinamientos que se combinan con él. Se recuerda en este navegador.
-  sessionFilter: { origin: "all", errors: false, week: false },
   sessionPage: 0,
   pagedFor: null,     // sesión cuya página ya se mostró, para saltar a la página de la sesión abierta
-  current: null,      // id de la sesión mostrada
-  cards: new Map(),   // query_id -> {el, data, svc, sources}
-  stats: emptyStats(), // llamadas por servicio en la sesión actual
-  lastEventId: 0,     // último evento aplicado de la sesión actual
-  lastTs: null,       // hora del último evento de la sesión actual
-  waiting: 0,         // consultas esperando aprobación
-  notes: [],          // {key, text}
-  drafts: new Map(),
-  draft: null,        // el borrador más nuevo {key, card, text}
-  sources: new Map(), // "svc|nombre" -> {svc, name, total, errors}
+  // El modelo de la sesión mostrada (consultas, notas, borrador, stats…) vive en core/store.js.
+  get session() {
+    return store.state.session;
+  },
+  // Lo que dibuja Consola para esa sesión (el dato vive en state.session):
+  cards: new Map(),   // query_id -> {el, timer}: la tarjeta de cada consulta
+  draftEls: new Map(), // card -> tarjeta del borrador
   filter: { kind: "all", text: "" },
-  runs: new Map(),    // query_id original -> [query_id de sus repeticiones], en orden
-  pinned: new Set(),  // consultas fijadas en el visor
-  manual: [],         // consultas del ingeniero, en orden
   focusNext: null,    // la consulta manual recién lanzada: se enfoca al llegar su tarjeta
-  selected: null,     // clave de la tarjeta que muestra el inspector, o SUMMARY para el resumen de la sesión
 };
+for (const key of STORE_KEYS) {
+  Object.defineProperty(state, key, { get: () => store.state[key], set: (value) => store.set(key, value) });
+}
 const SUMMARY = "resumen";
 
-const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" });
-const hourFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-const dayFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
-
-// "hace 3 min", "ayer 17:05", "10 oct"
-function relTime(ts) {
-  const d = new Date(ts);
-  const secs = (Date.now() - d.getTime()) / 1000;
-  if (secs < 60) return "recién";
-  if (secs < 3600) return `hace ${Math.floor(secs / 60)} min`;
-  const today = new Date();
-  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-  if (d.toDateString() === today.toDateString()) return `hoy ${hourFmt.format(d)}`;
-  if (d.toDateString() === yesterday.toDateString()) return `ayer ${hourFmt.format(d)}`;
-  return dayFmt.format(d);
-}
-
-function duration(fromTs, toTs) {
-  const s = Math.max(0, Math.round((new Date(toTs) - new Date(fromTs)) / 1000));
-  if (s < 60) return `${s} s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m} min ${s % 60} s`;
-  return `${Math.floor(m / 60)} h ${m % 60} min`;
-}
-
-// Rellena los <span data-icon> que vienen en el HTML.
-function fillIcons(root = document) {
-  root.querySelectorAll("[data-icon]").forEach((el) => (el.innerHTML = ICONS[el.dataset.icon] || ""));
-}
 
 // --- sesiones --------------------------------------------------------------------------------------------
 
 async function loadSessions() {
-  state.sessions = await fetch("/api/sessions").then((r) => r.json());
-  // Las pestañas de sesiones que ya no existen (se borraron) se van. Solo con la lista real: en la demo de la guía
-  // la lista es otra y las pestañas de verdad tienen que volver intactas.
-  if (typeof onboarding === "undefined" || !onboarding.demo) {
-    const known = new Set(state.sessions.map((s) => s.id));
-    if (state.tabs.some((id) => !known.has(id))) {
-      state.tabs = state.tabs.filter((id) => known.has(id));
-      saveTabs();
-    }
-  }
+  await session.loadSessions();
   renderSessions();
 }
 
-// De dónde viene la sesión: la vigilancia de Slack (tiene eventos de Slack, aunque después le pongan una card),
-// una card del equipo (con el prefijo del pack, o cualquiera si no hay), u otra cosa ("Sin identificar"), que solo
-// aparece en Todas.
-function cardPattern() {
-  const prefix = (state.meta.card_prefix || "").replace(/[^A-Za-z0-9]/g, "");
-  return new RegExp(prefix ? `^${prefix}-\\d+` : "^[A-Z][A-Z0-9]+-\\d+", "i");
-}
+// De dónde viene la sesión y si pasa el filtro: core/selectors.js, con el prefijo de cards del pack.
+const sessionOrigin = (s) => selectors.sessionOrigin(s, state.meta.card_prefix);
+const sessionRefined = (s, f = state.sessionFilter) => selectors.sessionRefined(s, f);
+const sessionVisible = (s) => selectors.sessionVisible(s, state.sessionFilter, state.meta.card_prefix);
+const sessionRunning = (s) =>
+  s.id === state.analyzingSession || (s.id === state.current && model.totals(state.session).running > 0);
 
-function sessionOrigin(s) {
-  if (s.slack) return "slack";
-  const card = cardPattern();
-  if (card.test(s.card || "") || card.test(s.name || "")) return "card";
-  return "other";
-}
-
-function sessionRefined(s, f = state.sessionFilter) {
-  if (f.errors && !(s.errors > 0)) return false;
-  if (f.week && Date.now() - new Date(s.last_event_at || s.created_at) >= 7 * 864e5) return false;
-  return true;
-}
-
-function sessionVisible(s) {
-  const { origin } = state.sessionFilter;
-  return (origin === "all" || sessionOrigin(s) === origin) && sessionRefined(s);
-}
-
-const FILTER_KEY = "casebook-session-filter";
-try {
-  const saved = JSON.parse(localStorage.getItem(FILTER_KEY) || "null");
-  if (saved && ["all", "card", "slack"].includes(saved.origin)) {
-    state.sessionFilter = { origin: saved.origin, errors: !!saved.errors, week: !!saved.week };
-  }
-} catch {
-  // sin almacenamiento: queda el filtro por defecto
-}
+state.sessionFilter = prefs.sessionFilter(); // se recuerda en este navegador
 
 function renderSessionFilters() {
   const f = state.sessionFilter;
@@ -196,11 +337,7 @@ function renderSessionFilters() {
 function setSessionFilter(change) {
   state.sessionFilter = { ...state.sessionFilter, ...change };
   state.sessionPage = 0;
-  try {
-    localStorage.setItem(FILTER_KEY, JSON.stringify(state.sessionFilter));
-  } catch {
-    // sin almacenamiento: el filtro vale solo para esta pestaña
-  }
+  prefs.saveSessionFilter(state.sessionFilter);
   renderSessions();
 }
 
@@ -213,10 +350,7 @@ function renderSessions() {
   renderSessionFilters();
   const nav = $("#sessions");
   // Mismo orden que /api/sessions, también al recibir actividad por SSE.
-  state.sessions.sort((a, b) =>
-    (b.last_event_at || b.created_at).localeCompare(a.last_event_at || a.created_at) ||
-    (b.last_event_id || 0) - (a.last_event_id || 0) || b.id - a.id
-  );
+  selectors.sortSessions(state.sessions);
   const visible = state.sessions.filter(sessionVisible);
   const pages = Math.max(1, Math.ceil(visible.length / SESSIONS_PER_PAGE));
   if (state.pagedFor !== state.current) {
@@ -265,37 +399,21 @@ function renderSessions() {
   );
 }
 
-document.querySelectorAll(".seg-btn").forEach((btn) =>
-  btn.addEventListener("click", () => setSessionFilter({ origin: btn.dataset.origin }))
-);
-document.querySelectorAll(".chip-toggle").forEach((btn) =>
-  btn.addEventListener("click", () => setSessionFilter({ [btn.dataset.refine]: !state.sessionFilter[btn.dataset.refine] }))
-);
-
 function goSessionPage(delta) {
   state.sessionPage += delta;
   renderSessions();
   $("#sessions").scrollTop = 0;
 }
-$("#pager-prev").addEventListener("click", () => goSessionPage(-1));
-$("#pager-next").addEventListener("click", () => goSessionPage(1));
-
-function sessionFromHash() {
-  const m = location.hash.match(/^#\/sessions\/(\d+)/);
-  return m ? Number(m[1]) : null;
-}
-
-// #/sessions/12/<clave> apunta a una tarjeta: el query_id de una consulta o "e<id>" de una nota o borrador.
-function cardKeyFromHash() {
-  const m = location.hash.match(/^#\/sessions\/\d+\/([\w-]+)/);
-  return m ? m[1] : null;
-}
+// La dirección la lee core/router.js: #/sessions/12/<clave> apunta a una tarjeta (el query_id de una consulta o
+// "e<id>" de una nota o borrador).
+const sessionFromHash = () => router.current().session;
+const cardKeyFromHash = () => router.current().card;
 
 // La tarjeta de una clave: un borrador se agrupa bajo la clave de su primera versión.
 function cardEl(key) {
   if (!key) return null;
-  const grouped = [...state.drafts.values()].find((d) => d.versions.some((v) => `e${v.id}` === key));
-  return grouped?.el || document.querySelector(`#cards > [data-key="${CSS.escape(key)}"]`)
+  const grouped = [...state.session.drafts.values()].find((d) => d.versions.some((v) => `e${v.id}` === key));
+  return (grouped && state.draftEls.get(grouped.card)) || document.querySelector(`#cards > [data-key="${CSS.escape(key)}"]`)
     || (cardModal.open ? $(`.modal-body > [data-key="${CSS.escape(key)}"]`, cardModal) : null);
 }
 
@@ -321,61 +439,11 @@ function focusCard(key) {
 // Los query_id que Claude cita en una nota se muestran como una pill (servicio, tool y hash corto) que abre la
 // tarjeta en un modal, sin mover el scroll de la nota. Solo se enlazan los de consultas de esta sesión, que ya
 // están en el timeline porque la nota llega después de la consulta. Se come la "q " que Claude pone delante.
-// Un error de la vigilancia de Slack: título corto, qué hacer y el detalle técnico plegado. Acepta el formato viejo
-// (un texto) para estados y eventos guardados antes. `retry` agrega el botón «Reintentar».
-function slackErrorInfo(err) {
-  if (!err) return null;
-  if (typeof err === "string") return { code: "other", title: "No se pudo leer Slack", hint: "", detail: err, count: 1 };
-  return { count: 1, hint: "", detail: "", ...err };
-}
-
-function renderSlackError(err, { retry } = {}) {
-  const e = slackErrorInfo(err);
-  const box = document.createElement("div");
-  box.className = "slack-alert";
-  box.setAttribute("role", "alert");
-  box.dataset.key = `${e.code}|${e.at}|${e.count}`;
-  box.innerHTML = `<div class="slack-alert-head"><span class="slack-alert-icon" aria-hidden="true">${ICONS.warn}</span>
-    <strong></strong><span class="slack-alert-count"></span></div>`;
-  $("strong", box).textContent = e.title;
-  const count = $(".slack-alert-count", box);
-  count.textContent = e.count > 1 ? `×${e.count}` : "";
-  count.dataset.tip = e.count > 1 ? `Pasó ${e.count} veces seguidas` : "";
-  if (e.hint) {
-    const hint = document.createElement("p");
-    hint.className = "slack-alert-hint";
-    hint.textContent = e.hint;
-    box.append(hint);
-  }
-  if (e.detail) {
-    const details = document.createElement("details");
-    details.innerHTML = "<summary>Ver detalle</summary><pre></pre>";
-    $("pre", details).textContent = e.detail;
-    box.append(details);
-  }
-  if (retry || e.at) {
-    const actions = document.createElement("div");
-    actions.className = "slack-alert-actions";
-    if (e.at) actions.append(Object.assign(document.createElement("span"), { textContent: relTime(e.at * 1000) }));
-    if (retry) {
-      const b = document.createElement("button");
-      b.className = "ghost";
-      b.innerHTML = `<span class="btn-icon" aria-hidden="true">${ICONS.refresh}</span><span>Reintentar</span>`;
-      b.addEventListener("click", () => retry(b));
-      actions.append(b);
-    }
-    box.append(actions);
-  }
-  return box;
-}
-
-// Lo que deja la vigilancia de Slack. El mensaje del canal (y una repregunta) es la entrada del caso y va en el
-// filtro Slack; el análisis es la conclusión, como una nota de Claude, y va en Notas; un análisis que falló o quedó
-// sin hacer por el tope sigue en Slack.
 // --- análisis automático en curso -------------------------------------------------------------------------
 // El motor deja en la sesión el avance de cada análisis (slack.progress: start, cada paso y end). Aquí se arma una
 // tarjeta que lo muestra en vivo: qué está haciendo ahora, el recorrido de pasos y el tiempo; al terminar se pliega.
-const runCard = (() => {
+let runCard = null;
+function createRunCard() {
   const ICON = { slack: "slack", skill: "skills", code: "terminal", jira: "link", note: "note", knowledge: "db",
     os: "os", db: "db", cw: "cw", docs: "link", write: "draft", review: "refresh", tool: "terminal" };
   const EFFORT = { low: "bajo", medium: "medio", high: "alto", xhigh: "muy alto", max: "máximo" };
@@ -490,7 +558,7 @@ const runCard = (() => {
     if (Date.now() - run.last > STALE_MS) return finish({ status: "stale" });
     $(".run-clock", run.el).textContent = clock(Date.now() - run.start);
   }
-  setInterval(tick, 1000);
+  lifetime.every(tick, 1000);
 
   return {
     apply(ev, p, live) {
@@ -512,131 +580,6 @@ const runCard = (() => {
       return run && !run.done ? run.el : null;
     },
   };
-})();
-
-const SLACK_TITLES = { analysis: "Conclusión del análisis de Slack", skipped: "Sin analizar", error: "El análisis automático falló" };
-
-function slackCard(ev, p) {
-  const node = (tag, cls, text) => {
-    const n = document.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
-  const analysis = p.kind === "analysis";
-  const el = node("li", `card ${analysis ? "note" : "slack"} slack-${p.kind}`);
-  el.dataset.key = `e${ev.id}`;
-  el.dataset.kind = analysis ? "note" : "slack";
-  if (p.kind === "error") el.dataset.error = "1";
-  el.innerHTML = `<div class="card-head"><span class="svc-icon" aria-hidden="true">${analysis ? ICONS.note : ICONS.slack}</span>
-    <span class="purpose"></span><time></time></div>`;
-  $("time", el).textContent = timeFmt.format(new Date(ev.ts));
-  const purpose = $(".purpose", el);
-  const body = node("div", "slack-body");
-  el.append(body);
-
-  if (p.kind === "message") {
-    const grouped = (p.covers?.length || 0) > 1;
-    purpose.textContent = grouped ? `Respuestas nuevas en el hilo (${p.covers.length})`
-      : `${p.follow_up ? "Repregunta" : "Mensaje"} de ${p.author} en Slack`;
-    body.append(node("blockquote", "slack-quote", p.text));
-    if (p.files?.length) {
-      const files = node("div", "slack-files");
-      p.files.forEach((f) => {
-        const chip = node("span", "slack-file", f.name || f.id);
-        chip.dataset.tip = [f.id, f.mimetype].filter(Boolean).join(" · ");
-        files.append(chip);
-      });
-      body.append(files);
-    }
-    return el;
-  }
-  if (p.error) {
-    purpose.textContent = SLACK_TITLES[p.kind] || "Slack";
-    body.append(renderSlackError(p.error));
-    return el;
-  }
-  if (p.kind !== "analysis" || !p.result) {
-    purpose.textContent = SLACK_TITLES[p.kind] || "Slack";
-    body.append(node("p", "note-text", p.text));
-    return el;
-  }
-  const r = p.result;
-  purpose.textContent = SLACK_TITLES.analysis;
-  const escalation = !!p.escalation;
-  const badge = node("span", `slack-outcome outcome-${p.outcome}${escalation ? " escalation" : ""}`, p.outcome_label || p.outcome);
-  purpose.after(badge);
-  if (r.category) body.append(node("p", "slack-category", r.category));
-  if (r.summary) body.append(node("p", "slack-summary", r.summary));
-  const field = (label, text) => {
-    if (!text) return;
-    const row = node("p", "slack-field");
-    row.append(node("strong", null, `${label}: `), text);
-    body.append(row);
-  };
-  field("Hipótesis", r.hypothesis);
-  field("Confianza", { high: "alta", medium: "media", low: "baja" }[r.confidence] || r.confidence);
-  field("Falta", r.missing_data);
-  const list = (label, items, cls) => {
-    if (!items?.length) return null;
-    body.append(node("p", "slack-label", label));
-    const ul = node("ul", cls);
-    body.append(ul);
-    return ul;
-  };
-  const evidence = list("Evidencia", r.evidence, "slack-steps");
-  r.evidence?.forEach((e) => {
-    const li = node("li");
-    linkQueryIds(li, e?.query_id ? `${e.finding} (q ${e.query_id})` : String(e?.finding || ""));
-    if (e?.ref) li.append(" ", node("code", "slack-ref", e.ref));
-    evidence.append(li);
-  });
-  const discarded = list("Descartado", r.discarded, "slack-steps");
-  r.discarded?.forEach((d) => discarded.append(node("li", null, d)));
-  const similar = list("Cards similares", r.similar_cards, "slack-steps");
-  r.similar_cards?.forEach((c) => similar.append(node("li", null, c)));
-  if (r.steps?.length) {
-    body.append(node("p", "slack-label", "Pasos"));
-    const ol = node("ol", "slack-steps");
-    r.steps.forEach((s) => ol.append(node("li", null, s)));
-    body.append(ol);
-  }
-  // Los análisis guardados con una versión anterior traían la card en un campo «<algo>_card».
-  const card = r.card || Object.entries(r).find(([k, v]) => k.endsWith("_card") && typeof v === "string")?.[1];
-  if (card) {
-    body.append(node("p", "slack-label", p.card_label || "Card"));
-    body.append(node("p", "slack-card", card));
-  }
-  if (r.attachments_reviewed?.length) {
-    body.append(node("p", "slack-label", `Adjuntos revisados (${r.attachments_reviewed.length})`));
-    const ul = node("ul", "slack-attachments");
-    r.attachments_reviewed.forEach((a) => {
-      const li = node("li");
-      li.append(node("code", null, a.file_id), ` ${a.description}`);
-      ul.append(li);
-    });
-    body.append(ul);
-  }
-  if (r.attachments_missing?.length) {
-    body.append(node("p", "slack-warning", `El análisis no dice haber revisado ${r.attachments_missing.length === 1
-      ? "un adjunto" : `${r.attachments_missing.length} adjuntos`} del mensaje (${r.attachments_missing.join(", ")}): `
-      + "tómalo con cuidado o reintenta."));
-  }
-  if (r.suggested_reply) {
-    const reply = node("div", "slack-reply");
-    const head = node("div", "slack-reply-head");
-    head.append(node("span", "slack-label", "Respuesta sugerida"));
-    const copy = node("button", "ghost");
-    copy.innerHTML = `<span class="btn-icon" aria-hidden="true">${ICONS.copy}</span><span>Copiar</span>`;
-    copy.addEventListener("click", async () => {
-      await navigator.clipboard.writeText(r.suggested_reply);
-      flash(copy, "Copiado");
-    });
-    head.append(copy);
-    reply.append(head, node("pre", null, r.suggested_reply));
-    body.append(reply);
-  }
-  return el;
 }
 
 function linkQueryIds(el, text) {
@@ -645,12 +588,13 @@ function linkQueryIds(el, text) {
   for (const m of text.matchAll(/\b(?:q\s+)?([0-9a-f]{12})\b/g)) {
     const id = m[1];
     const card = state.cards.get(id);
-    if (!card) continue;
+    const q = state.session.queries.get(id);
+    if (!card || !q) continue;
     const pill = document.createElement("button");
     pill.type = "button";
-    pill.className = `query-ref${card.svc ? ` svc-${card.svc}` : ""}`;
+    pill.className = `query-ref${q.svc ? ` svc-${q.svc}` : ""}`;
     pill.dataset.tip = `${$(".purpose", card.el).textContent} · ${id}`;
-    pill.innerHTML = `<span class="svc-icon" aria-hidden="true">${ICONS[card.svc] || ""}</span><span class="ref-tool"></span><span class="ref-id"></span>`;
+    pill.innerHTML = `<span class="svc-icon" aria-hidden="true">${ICONS[q.svc] || ""}</span><span class="ref-tool"></span><span class="ref-id"></span>`;
     $(".ref-tool", pill).textContent = $(".tool", card.el).textContent;
     $(".ref-id", pill).textContent = id.slice(0, 7);
     // La etiqueta del entorno de la tarjeta (PROD, QA…): una nota que compara entornos tiene que decir de cuál es
@@ -667,7 +611,7 @@ function linkQueryIds(el, text) {
 
 // El modal muestra la tarjeta misma (no una copia): sigue recibiendo eventos en vivo y sus tablas conservan
 // filtros y orden. Sirve para ver la consulta que cita una nota sin dejar la nota del inspector.
-const cardModal = $("#card-modal");
+let cardModal = null;
 let modalHome = null;
 
 function openCardModal(id) {
@@ -689,71 +633,31 @@ function closeCardModal() {
   if (cardModal.open) cardModal.close();
 }
 
-cardModal.addEventListener("close", closeCardModal);
-// Clic en el fondo (fuera del contenido) cierra.
-cardModal.addEventListener("click", (e) => e.target === cardModal && cardModal.close());
-$(".modal-close", cardModal).addEventListener("click", () => cardModal.close());
-$(".modal-goto", cardModal).addEventListener("click", () => {
-  // El evento close llega después: la tarjeta tiene que volver al timeline antes de buscarla.
-  closeCardModal();
-  focusCard(cardModal.dataset.key);
-});
-
-const draftHistory = $("#draft-history-modal");
-function renderDraftHistory(draft) {
-  $("#draft-history-title").textContent = `Versiones del borrador · ${draft.card}`;
-  $(".modal-body", draftHistory).replaceChildren(...draft.versions.toReversed().map((ev, index) => {
-    const section = document.createElement("section");
-    section.className = "draft-version";
-    const heading = document.createElement("h3");
-    heading.textContent = `Versión ${draft.versions.length - index}${index === 0 ? " · Actual" : ""} · ${new Date(ev.ts).toLocaleString()}`;
-    const text = document.createElement("p");
-    text.className = "note-text";
-    text.textContent = ev.payload.text;
-    section.append(heading, text);
-    return section;
-  }));
-}
-function openDraftHistory(draft) {
-  draftHistory.dataset.card = draft.card;
-  renderDraftHistory(draft);
-  draftHistory.showModal();
-}
-$(".modal-close", draftHistory).addEventListener("click", () => draftHistory.close());
-draftHistory.addEventListener("click", (e) => e.target === draftHistory && draftHistory.close());
-
 // Las acciones que cambian algo llevan un header propio (el servidor rechaza las que no lo traen).
 function action(url, body) {
-  return fetch(url, {
-    method: "POST",
-    headers: { "x-casebook-viewer": "1", "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  return api.action(url, body);
 }
 
 function resetSessionState() {
+  state.cards.forEach((card) => clearInterval(card.timer));
   state.cards.clear();
-  state.lastEventId = 0;
-  state.lastTs = null;
-  state.waiting = 0;
-  state.stats = emptyStats();
-  state.notes = [];
-  state.draft = null;
-  state.drafts.clear();
+  state.draftEls.clear();
   draftHistory.close();
-  state.sources = new Map();
   state.filter = { kind: "all", text: "" };
-  state.runs = new Map();
-  state.pinned = new Set();
-  state.manual = [];
   state.focusNext = null;
   state.selected = null;
   runCard.reset();
 }
 
+// Abrir una sesión: los datos los trae el núcleo (core/session.js); Consola dibuja con los cambios del store
+// (sessionShown al abrirse, los eventos, sessionLoaded al terminar). Resuelve cuando ya está dibujada.
 async function openSession(id) {
   if (cardModal.open) cardModal.close();
-  state.current = id;
+  await session.open(id);
+}
+
+// {kind: "session"}: la sesión recién abierta, todavía sin eventos. Se limpia y se arma la cabecera.
+function sessionShown(id) {
   syncTitle();
   resetSessionState();
   threadCheck.reset();
@@ -784,33 +688,34 @@ async function openSession(id) {
     <div class="head-sub">
       <p class="sub"></p>
       <span class="grow"></span>
-      <div class="loop-control"></div>
+      <div class="loop-control" data-cap="loop"></div>
       <div class="session-actions">
         <button class="icon-btn show-summary" aria-label="Resumen de la sesión" data-tip="Resumen: gastos, conclusiones, borrador y fuentes"><span class="btn-icon" data-icon="health"></span></button>
-        <button class="icon-btn new-query" aria-label="Nueva consulta" data-tip="Correr una consulta tuya en esta sesión (el agente la ve)"><span class="btn-icon" data-icon="plus"></span></button>
+        <button class="icon-btn new-query" data-cap="manual-new" aria-label="Nueva consulta" data-tip="Correr una consulta tuya en esta sesión (el agente la ve)"><span class="btn-icon" data-icon="plus"></span></button>
         <a class="icon-btn open-card" target="_blank" rel="noopener" hidden aria-label="Abrir card" data-tip="Abrir la card"><span class="btn-icon" data-icon="external"></span></a>
         <button class="icon-btn copy-md" aria-label="Copiar Markdown" data-tip="Copiar la investigación en Markdown"><span class="btn-icon" data-icon="copy"></span><span class="sr-only">Copiar Markdown</span></button>
-        <a class="icon-btn" href="/api/sessions/${id}/export.md?download=true" aria-label="Descargar .md" data-tip="Descargar la investigación (.md)"><span class="btn-icon" data-icon="download"></span></a>
+        <a class="icon-btn" href="${actions.exportHref(id)}" aria-label="Descargar .md" data-tip="Descargar la investigación (.md)"><span class="btn-icon" data-icon="download"></span></a>
         <span class="session-id" tabindex="0"></span>
       </div>
     </div>
     <div class="filter-row"><div class="card-filters" role="group" aria-label="Filtrar la lista"></div><div class="filter-search"></div></div>`;
   fillIcons(head);
-  $(".new-query", head).addEventListener("click", () => window.manualEditor?.openNew());
+  $(".new-query", head).addEventListener("click", () => casebook.ui.manualEditor?.openNew());
   $(".show-summary", head).addEventListener("click", () => selectCard(state.selected === SUMMARY ? null : SUMMARY));
   $(".head-stats", head).addEventListener("click", () => selectCard(SUMMARY));
   $(".copy-md", head).addEventListener("click", async (e) => {
-    const md = await fetch(`/api/sessions/${id}/export.md`).then((r) => r.text());
+    const md = await actions.exportMarkdown(id);
     await navigator.clipboard.writeText(md);
     flash(e.currentTarget, "Copiado");
   });
   renderFilters();
   renderHead();
+}
 
-  const events = await fetch(`/api/sessions/${id}/events`).then((r) => r.json());
-  if (state.current !== id) return;
-  events.forEach((ev) => applyEvent(ev, false));
-  state.runs.forEach((_, root) => renderRuns(root));
+// {kind: "loaded"}: ya se dibujaron sus eventos guardados.
+function sessionLoaded(id) {
+  if (id == null || !currentSession()) return;
+  state.session.runs.forEach((_, root) => renderRuns(root));
   // Un análisis que sigue en curso va primero también al abrir la sesión, no solo con los eventos en vivo.
   const running = runCard.pinned();
   if (running) $("#timeline").prepend(rows.get(running));
@@ -826,7 +731,8 @@ async function openSession(id) {
 
 // «Revisar respuestas del hilo» en una sesión que viene de Slack: lee lo nuevo del hilo y, si hay algo, lo analiza
 // en esta misma sesión (las tarjetas llegan por SSE como cualquier evento). Aquí solo su panel de la columna derecha.
-const threadCheck = (() => {
+let threadCheck = null;
+function createThreadCheck() {
   const BUSY = ["searching", "queued"];
   const panel = $("#sum-thread");
   let timer = null;
@@ -839,7 +745,7 @@ const threadCheck = (() => {
 
   async function load(id) {
     clearTimeout(timer);
-    const body = await fetch(`/api/slack/thread/${id}`).then((r) => (r.ok ? r.json() : null), () => null);
+    const body = await actions.slackThread(id);
     if (state.current !== id) return;
     panel.hidden = !body?.has_thread;
     syncSummary();
@@ -849,7 +755,7 @@ const threadCheck = (() => {
 
   async function start(id, force = false) {
     render(panel, { status: "searching", at: Date.now() / 1000 });
-    const r = await action(`/api/slack/thread/${id}/check${force ? "?force=true" : ""}`);
+    const r = await actions.checkThread(id, force);
     if (!r.ok && r.status !== 409) {
       const body = await r.json().catch(() => ({}));
       render(panel, { status: "error", at: Date.now() / 1000, error: { code: "other", title: "No se pudo revisar el hilo",
@@ -904,7 +810,7 @@ const threadCheck = (() => {
 
   $(".thread-check", panel).addEventListener("click", () => threadCheck.start(state.current));
   return { reset, load, start };
-})();
+}
 
 // --- cabecera: título, contadores y filtros ---------------------------------------------------------------
 
@@ -922,7 +828,8 @@ function renderHead() {
   $(".title", head).textContent = card || session.name;
   syncTitle();
   const opened = `abierta ${dateFmt.format(new Date(session.created_at))}`;
-  const last = state.lastTs ? ` · última actividad ${relTime(state.lastTs)}` : "";
+  const s = state.session;
+  const last = s.lastTs ? ` · última actividad ${relTime(s.lastTs)}` : "";
   $(".sub", head).textContent = card ? session.name : `${opened}${last}`;
   $(".sub", head).dataset.tip = card ? `${opened}${last}` : "";
   // El número sirve para decirle al agente (en el chat) sobre qué sesión trabajar.
@@ -934,32 +841,30 @@ function renderHead() {
   const jiraLink = $(".open-card", head);
   jiraLink.hidden = !(state.meta.jira_base_url && session.card);
   if (!jiraLink.hidden) jiraLink.href = state.meta.jira_base_url + encodeURIComponent(session.card);
-  const running = Object.values(state.stats).reduce((n, st) => n + st.running, 0);
+  const { total, running, bad } = model.totals(s);
   const badge = $(".badge", head);
   badge.hidden = !running && state.current !== state.analyzingSession;
-  badge.textContent = state.waiting ? "esperando aprobación" : running ? "en curso" : "analizando";
-  badge.classList.toggle("waiting", !!state.waiting);
+  badge.textContent = s.waiting ? "esperando aprobación" : running ? "en curso" : "analizando";
+  badge.classList.toggle("waiting", !!s.waiting);
 
   // «5 q · 18 s · 0 err»: lo de cada servicio (y el costo de CloudWatch) en el tooltip y en el resumen.
-  const total = Object.values(state.stats).reduce((n, st) => n + st.total, 0);
-  const bad = Object.values(state.stats).reduce((n, st) => n + st.error + st.rejected, 0);
-  const dur = state.lastTs ? shortDuration(session.created_at, state.lastTs) : "—";
+  const dur = s.lastTs ? shortDuration(session.created_at, s.lastTs) : "—";
   const stats = $(".head-stats", head);
   stats.innerHTML = `<span></span> · <span></span> · <span class="${bad ? "bad" : ""}"></span>`;
   stats.children[0].textContent = `${total} q`;
   stats.children[1].textContent = dur;
   stats.children[2].textContent = `${bad} err`;
   const lines = Object.entries(SERVICES).map(([svc, name]) => {
-    const st = state.stats[svc];
+    const st = s.stats[svc];
     const cost = svc === "cw" && st.cost ? ` · $${st.cost.toFixed(4)}` : "";
     const err = st.error + st.rejected ? ` · ${st.error + st.rejected} con error` : "";
     return `${name}: ${st.total}${cost}${err}`;
   });
-  stats.dataset.tip = `${lines.join("\n")}\nDuración: ${state.lastTs ? duration(session.created_at, state.lastTs) : "—"}\nClic: ver el resumen`;
+  stats.dataset.tip = `${lines.join("\n")}\nDuración: ${s.lastTs ? duration(session.created_at, s.lastTs) : "—"}\nClic: ver el resumen`;
   stats.setAttribute("aria-label", `${total} consultas, ${bad} con error. Ver el resumen de la sesión`);
 
   const tiles = Object.entries(SERVICES).map(([svc, name]) => {
-    const st = state.stats[svc];
+    const st = s.stats[svc];
     const parts = [`${st.total} ${st.total === 1 ? "consulta" : "consultas"}`];
     if (svc === "cw" && st.cost) parts.push(`$${st.cost.toFixed(4)}`);
     let value = esc(parts.join(" · "));
@@ -968,19 +873,11 @@ function renderHead() {
     if (errors) value += ` · <span class="bad">${errors} ${errors === 1 ? "error" : "errores"}</span>`;
     return statTile(svc, name, value, !st.total);
   });
-  tiles.push(statTile("clock", "Duración", esc(state.lastTs ? duration(session.created_at, state.lastTs) : "—"), false));
+  tiles.push(statTile("clock", "Duración", esc(s.lastTs ? duration(session.created_at, s.lastTs) : "—"), false));
   $("#sum-stats .stats").replaceChildren(...tiles);
   updateFilterCounts();
   renderLoop();
   renderTabs();
-}
-
-// «18 s», «4 min», «2 h»: la duración en la cabecera, corta.
-function shortDuration(fromTs, toTs) {
-  const s = Math.max(0, Math.round((new Date(toTs) - new Date(fromTs)) / 1000));
-  if (s < 60) return `${s} s`;
-  if (s < 3600) return `${Math.floor(s / 60)} min`;
-  return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
 }
 
 function renderLoop() {
@@ -1018,9 +915,7 @@ function renderLoop() {
     box.dataset.busy = "1";
     toggle.disabled = true;
     try {
-      const response = await fetch(`/api/sessions/${session.id}/loop`, {method: "PUT",
-        headers: {"Content-Type": "application/json", "x-casebook-viewer": "1"},
-        body: JSON.stringify({enabled: !s.enabled, revision: s.revision})});
+      const response = await actions.loop(session.id, !s.enabled, s.revision);
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || "No se pudo cambiar el loop");
       if ((session.loop?.revision ?? -1) <= result.revision) session.loop = result;
@@ -1068,6 +963,7 @@ function renderFilters() {
       const b = document.createElement("button");
       b.className = `chip-filter svc-${kind}`;
       b.dataset.kind = kind;
+      if (kind === "manual") b.dataset.cap = "mine";
       b.dataset.tip = name;
       b.setAttribute("aria-pressed", String(state.filter.kind === kind));
       b.innerHTML = `<span class="chip-label"></span> <span class="count"></span>`;
@@ -1144,45 +1040,12 @@ function applyFilters() {
 
 // --- resumen ---------------------------------------------------------------------------------------------
 
-// De dónde leyó una consulta: índice, log group o tablas. Para db_select se sacan las tablas del SQL.
-// La consulta trae params.env: va en el nombre (salvo «default», el de una fuente sin `environment`), así `lead`
-// de prod y `lead` de qa no se suman como si fueran la misma tabla.
-function sourcesOf(p) {
-  const svc = svcOf(p.tool);
-  const params = p.params || {};
-  const where = (name) => (svc !== "os" && params.env && params.env !== "default" ? `${name} (${params.env})` : name);
-  if (svc === "os" && params.index) return [{ svc, name: params.index }];
-  if (svc === "cw" && params.log_group) return [{ svc, name: where(params.log_group) }];
-  if (p.tool === "db_describe" && params.table) return [{ svc, name: where(params.table) }];
-  if (p.tool === "db_select") {
-    const sql = p.query || params.sql || "";
-    const names = new Set([...sql.matchAll(/\b(?:from|join)\s+`?([\w$.]+)`?/gi)].map((m) => m[1]));
-    return [...names].map((name) => ({ svc, name: where(name) }));
-  }
-  return [];
-}
-
-function addSources(list) {
-  for (const s of list) {
-    const key = `${s.svc}|${s.name}`;
-    const entry = state.sources.get(key) || { ...s, total: 0, errors: 0 };
-    entry.total += 1;
-    state.sources.set(key, entry);
-  }
-}
-
-function markSourceErrors(list) {
-  for (const s of list) {
-    const entry = state.sources.get(`${s.svc}|${s.name}`);
-    if (entry) entry.errors += 1;
-  }
-}
-
 function renderSummary() {
+  const s = state.session;
   const notes = $("#sum-notes");
-  notes.hidden = !state.notes.length;
+  notes.hidden = !s.notes.length;
   $(".sum-notes", notes).replaceChildren(
-    ...state.notes.map((n) => {
+    ...s.notes.map((n) => {
       const li = document.createElement("li");
       const a = document.createElement("a");
       a.href = `#/sessions/${state.current}/${n.key}`;
@@ -1193,22 +1056,22 @@ function renderSummary() {
   );
 
   const draft = $("#sum-draft");
-  draft.hidden = !state.draft;
-  if (state.draft) {
-    $(".draft-card", draft).textContent = state.draft.card;
-    $(".sum-draft-text", draft).textContent = state.draft.text;
+  draft.hidden = !s.draft;
+  if (s.draft) {
+    $(".draft-card", draft).textContent = s.draft.card;
+    $(".sum-draft-text", draft).textContent = s.draft.text;
   }
 
   const sources = $("#sum-sources");
-  sources.hidden = !state.sources.size;
+  sources.hidden = !s.sources.size;
   $(".sum-sources", sources).replaceChildren(
-    ...[...state.sources.values()].map((s) => {
+    ...[...s.sources.values()].map((src) => {
       const li = document.createElement("li");
-      li.className = `svc-${s.svc}`;
-      li.innerHTML = `<span class="svc-icon" aria-hidden="true">${ICONS[s.svc]}</span><span class="src"></span><span class="n"></span>`;
-      $(".src", li).textContent = s.name;
-      $(".src", li).dataset.tip = s.name;
-      $(".n", li).innerHTML = s.errors ? `${s.total} · <span class="bad">${s.errors} ✗</span>` : String(s.total);
+      li.className = `svc-${src.svc}`;
+      li.innerHTML = `<span class="svc-icon" aria-hidden="true">${ICONS[src.svc]}</span><span class="src"></span><span class="n"></span>`;
+      $(".src", li).textContent = src.name;
+      $(".src", li).dataset.tip = src.name;
+      $(".n", li).innerHTML = src.errors ? `${src.total} · <span class="bad">${src.errors} ✗</span>` : String(src.total);
       return li;
     })
   );
@@ -1221,19 +1084,7 @@ function syncSummary() {}
 // Al pie de la lista, fija: la conclusión de la sesión. Es la nota más nueva de session_finish («Conclusión…») o el
 // borrador más nuevo, el que sea más reciente; si no hay ninguno, la última nota.
 function conclusionNow() {
-  const FINISH = /^Conclusi[oó]n( provisional)?[ \t]*\n/;
-  const finals = state.notes.filter((n) => FINISH.test(n.text));
-  const last = (list) => list.at(-1) || null;
-  const fin = last(finals);
-  const draft = state.draft;
-  const keyId = (k) => Number(String(k).replace(/^e/, "")) || 0;
-  if (fin && (!draft || keyId(fin.key) > (draft.versions.at(-1)?.id || 0))) {
-    const provisional = FINISH.exec(fin.text)[1] != null;
-    return { key: fin.key, kind: provisional ? "provisional" : "final", text: fin.text.replace(FINISH, "").trim() };
-  }
-  if (draft) return { key: draft.key, kind: `borrador para ${draft.card}`, text: draft.text };
-  const note = last(state.notes);
-  return note ? { key: note.key, kind: "última nota", text: note.text } : null;
+  return model.conclusion(state.session);
 }
 
 function renderConclusion() {
@@ -1248,37 +1099,47 @@ function renderConclusion() {
   box.conclusion = c.text;
 }
 
-$("#conclusion .conc-label").addEventListener("click", () => focusCard($("#conclusion").dataset.key));
-$("#conclusion .conc-text").addEventListener("click", () => focusCard($("#conclusion").dataset.key));
-document.querySelectorAll("#conclusion .conc-copy").forEach((button) =>
-  button.addEventListener("click", (e) => $("#conclusion").conclusion && copyDraft(e.currentTarget, $("#conclusion").conclusion))
-);
-
-// El borrador está en markdown: Jira y Slack lo necesitan con formato (HTML) para no mostrar los ** literales.
-async function copyDraft(button, text) {
-  await (button.dataset.target === "slack" ? richCopy.forSlack(text) : richCopy.forJira(text));
-  flash(button, "Copiado");
-}
-
-document.querySelectorAll("#sum-draft .copy-draft").forEach((button) =>
-  button.addEventListener("click", (e) => state.draft && copyDraft(e.currentTarget, state.draft.text))
-);
-$("#sum-draft .see-draft").addEventListener("click", () => state.draft && focusCard(state.draft.key));
-
 // --- eventos ---------------------------------------------------------------------------------------------
 
+// Un evento de la sesión va al store (core/store.js), que actualiza el modelo; Consola lo dibuja cuando el store le
+// entrega el lote (renderBatch).
 function applyEvent(ev, live = true) {
-  if (ev.session_id !== state.current || ev.id <= state.lastEventId) return;
+  store.apply(ev, live);
+}
+
+
+function renderBatch(batch) {
+  let live = false;
+  let summary = false;
+  for (const change of batch) {
+    if (change.kind === "session") sessionShown(change.id);
+    if (change.kind === "loaded" && change.id === state.current) sessionLoaded(change.id);
+    if (change.kind !== "event" || change.ev.session_id !== state.current) continue;
+    renderEvent(change.ev, change.live);
+    if (change.live) {
+      live = true;
+      summary ||= change.summary;
+    }
+  }
+  if (live) {
+    renderHead();
+    if (summary) renderSummary();
+    applyFilters();
+  }
+}
+
+// Lo que dibuja Consola por un evento ya aplicado al modelo. El modelo puede ir adelantado (el lote trae eventos
+// posteriores): lo que depende del momento del evento sale de su payload.
+function renderEvent(ev, live) {
+  const s = state.session;
   const touched = new Set();
   const add = (el) => {
     el.dataset.at ||= timeFmt.format(new Date(ev.ts));
     prepend(el, live);
     touched.add(el);
   };
-  state.lastEventId = ev.id;
-  state.lastTs = ev.ts;
   const p = ev.payload;
-  let summary = false;
+  const card = ev.query_id ? state.cards.get(ev.query_id) : null;
 
   switch (ev.type) {
     case "loop.updated": {
@@ -1294,8 +1155,6 @@ function applyEvent(ev, live = true) {
       $(".svc-icon", el).innerHTML = ICONS.note;
       $("time", el).textContent = timeFmt.format(new Date(ev.ts));
       linkQueryIds($(".note-text", el), p.text);
-      state.notes.push({ key: el.dataset.key, text: p.text });
-      summary = true;
       add(el);
       break;
     }
@@ -1303,18 +1162,9 @@ function applyEvent(ev, live = true) {
       runCard.apply(ev, p, live);
       if (runCard.current()) touched.add(runCard.current());
       break;
-    case "slack": {
-      const el = slackCard(ev, p);
-      // El análisis es la conclusión de la sesión, como una nota de Claude: va al panel de Conclusiones.
-      if (p.kind === "analysis") {
-        const r = p.result || {};
-        const text = [p.outcome_label, r.summary].filter(Boolean).join(" · ") || p.text;
-        state.notes.push({ key: el.dataset.key, text });
-        summary = true;
-      }
-      add(el);
+    case "slack":
+      add(slackCard(ev, p, { linkQueries: linkQueryIds }));
       break;
-    }
     case "health": {
       const el = document.createElement("li");
       const failing = p.checks.filter((c) => c.status === "fail").length;
@@ -1344,35 +1194,31 @@ function applyEvent(ev, live = true) {
       break;
     }
     case "draft": {
-      const card = p.card.trim().toUpperCase();
-      let draft = state.drafts.get(card);
-      if (!draft) {
-        const el = $("#tpl-draft").content.firstElementChild.cloneNode(true);
-        el.dataset.key = `e${ev.id}`;
+      const draft = s.drafts.get(p.card.trim().toUpperCase());
+      let el = state.draftEls.get(draft.card);
+      if (!el) {
+        el = $("#tpl-draft").content.firstElementChild.cloneNode(true);
+        el.dataset.key = draft.key;
         el.dataset.kind = "note";
         fillIcons(el);
         $(".svc-icon", el).innerHTML = ICONS.draft;
-        $(".draft-card", el).textContent = card;
-        draft = { el, key: el.dataset.key, card, versions: [], text: "" };
-        state.drafts.set(card, draft);
+        $(".draft-card", el).textContent = draft.card;
+        state.draftEls.set(draft.card, el);
         el.querySelectorAll(".copy-draft").forEach((button) =>
           button.addEventListener("click", (e) => copyDraft(e.currentTarget, draft.text))
         );
         $(".draft-history", el).addEventListener("click", () => openDraftHistory(draft));
         add(el);
       }
-      draft.versions.push(ev);
-      draft.text = p.text;
-      touched.add(draft.el);
-      $("time", draft.el).textContent = timeFmt.format(new Date(ev.ts));
-      $(".note-text", draft.el).textContent = p.text;
-      const history = $(".draft-history", draft.el);
-      history.hidden = draft.versions.length < 2;
-      history.textContent = `Editado · ${draft.versions.length} versiones`;
-      history.setAttribute("aria-label", `Ver historial de ${card}: ${draft.versions.length} versiones`);
-      if (draftHistory.open && draftHistory.dataset.card === card) renderDraftHistory(draft);
-      state.draft = draft;
-      summary = true;
+      touched.add(el);
+      $("time", el).textContent = timeFmt.format(new Date(ev.ts));
+      $(".note-text", el).textContent = draft.text;
+      const history = $(".draft-history", el);
+      const versions = draft.versions.length;
+      history.hidden = versions < 2;
+      history.textContent = `Editado · ${versions} versiones`;
+      history.setAttribute("aria-label", `Ver historial de ${draft.card}: ${versions} versiones`);
+      if (draftHistory.open && draftHistory.dataset.card === draft.card) renderDraftHistory(draft);
       break;
     }
     case "query.started": {
@@ -1386,18 +1232,12 @@ function applyEvent(ev, live = true) {
         btn.hidden = false;
         btn.addEventListener("click", async () => {
           btn.disabled = true;
-          const r = await action(`/api/queries/${ev.query_id}/cancel`);
+          const r = await actions.cancel(ev.query_id);
           if (!r.ok) btn.disabled = false;
         });
       }
-      const svc = svcOf(p.tool);
-      const sources = sourcesOf(p);
-      addSources(sources);
-      const card = { el, data: null, svc, sources, p, ts: ev.ts, rows: null, status: "running" };
-      state.cards.set(ev.query_id, card);
-      setupRuns(card, ev.query_id, p);
-      bump(svc, { total: 1, running: 1 });
-      summary = true;
+      state.cards.set(ev.query_id, { el, timer: null });
+      setupRuns(ev.query_id);
       add(el);
       if (state.focusNext === ev.query_id) {
         state.focusNext = null;
@@ -1405,29 +1245,21 @@ function applyEvent(ev, live = true) {
       }
       break;
     }
-    case "query.progress": {
-      const card = state.cards.get(ev.query_id);
-      if (!card) break;
-      addProgress(card, ev.ts, p.message);
+    case "query.progress":
+      if (card) addProgress(card.el, ev.ts, p.message);
       break;
-    }
-    case "query.approval_requested": {
-      const card = state.cards.get(ev.query_id);
+    case "query.approval_requested":
       if (!card) break;
       setStatus(card.el, "waiting", "esperando aprobación");
-      card.waiting = true;
-      state.waiting += 1;
       showApproval(card, ev);
       break;
-    }
     case "query.approved":
     case "query.denied": {
-      const card = state.cards.get(ev.query_id);
       if (!card) break;
       hideApproval(card);
       const approved = ev.type === "query.approved";
       setStatus(card.el, "running", approved ? "corriendo" : "rechazando…");
-      addProgress(card, ev.ts, approved ? "aprobada en el visor" : "rechazada en el visor");
+      addProgress(card.el, ev.ts, approved ? "aprobada en el visor" : "rechazada en el visor");
       break;
     }
     case "query.rejected": {
@@ -1441,77 +1273,50 @@ function applyEvent(ev, live = true) {
       const err = $(".error", el);
       err.hidden = false;
       err.textContent = p.reason;
-      bump(svcOf(p.tool), { total: 1, rejected: 1 });
-      const sources = sourcesOf({ ...p, query: p.params?.sql });
-      addSources(sources);
-      markSourceErrors(sources);
-      summary = true;
       add(el);
       break;
     }
     case "query.pinned":
-    case "query.unpinned": {
-      if (ev.type === "query.pinned") state.pinned.add(ev.query_id);
-      else state.pinned.delete(ev.query_id);
-      const card = state.cards.get(ev.query_id);
+    case "query.unpinned":
       if (card) paintPin(card);
       break;
-    }
-    case "query.cancel_requested": {
-      const card = state.cards.get(ev.query_id);
+    case "query.cancel_requested":
       if (!card) break;
       setStatus(card.el, "running", "cancelando…");
       $(".cancel", card.el).disabled = true;
       break;
-    }
     case "query.finished": {
-      const card = state.cards.get(ev.query_id);
       if (!card) break;
       hideApproval(card);
       $(".cancel", card.el).hidden = true;
-      bump(card.svc, { running: -1, cost: Number(p.meta?.cost_usd || 0) });
       setStatus(card.el, "ok", "ok");
-      card.ms = p.duration_ms;
       $(".meta", card.el).textContent = metaText(p);
       renderKnowledgeLinks(card.el, p.knowledge);
-      card.data = p.result;
-      renderResult(card);
-      settleRun(card, ev.query_id, "ok", p.rows, live);
+      renderResult(card.el, p.result);
+      settleRun(ev.query_id);
       break;
     }
     case "query.failed": {
-      const card = state.cards.get(ev.query_id);
       if (!card) break;
       hideApproval(card);
       $(".cancel", card.el).hidden = true;
-      bump(card.svc, { running: -1, error: 1 });
       setStatus(card.el, "failed", "error");
-      card.ms = p.duration_ms;
       $(".meta", card.el).textContent = `${p.duration_ms} ms`;
       card.el.dataset.error = "1";
       const err = $(".error", card.el);
       err.hidden = false;
       err.textContent = p.error;
       renderKnowledgeLinks(card.el, p.knowledge);
-      markSourceErrors(card.sources);
-      settleRun(card, ev.query_id, "failed", null, live);
-      summary = true;
+      settleRun(ev.query_id);
       break;
     }
   }
 
-  const emailCard = state.cards.get(ev.query_id);
-  if (emailCard) {
-    refreshEmailVisibility(emailCard.el);
-    touched.add(emailCard.el);
+  if (card) {
+    refreshEmailVisibility(card.el);
+    touched.add(card.el);
   }
   touched.forEach((el) => syncRow(rows.get(el)));
-
-  if (live) {
-    renderHead();
-    if (summary) renderSummary();
-    applyFilters();
-  }
 }
 
 // --- consultas del ingeniero: repetir, editar y fijar desde la tarjeta ------------------------------------------
@@ -1520,34 +1325,29 @@ const REPEATABLE = new Set(["os_search", "os_count", "db_select", "cw_query"]);
 const RUN_LABEL = { repeat: "repetida", edit: "editada", new: "nueva" };
 const RUN_ICON = { repeat: "refresh", edit: "edit", new: "plus" };
 
-function setupRuns(card, qid, p) {
+function setupRuns(qid) {
+  const q = state.session.queries.get(qid);
+  const card = state.cards.get(qid);
   const { el } = card;
-  const manual = p.origin === "manual";
-  el.dataset.origin = manual ? "manual" : "agent";
-  if (manual) {
+  const p = q.p;
+  el.dataset.origin = q.origin;
+  if (q.origin === "manual") {
     const pill = $(".origin-pill", el);
     pill.hidden = false;
-    pill.innerHTML = `<span class="btn-icon" aria-hidden="true">${ICONS[RUN_ICON[p.run_mode]] || ICONS.user}</span><span></span>`;
-    pill.lastChild.textContent = `Tú · ${RUN_LABEL[p.run_mode] || "manual"}`;
+    pill.innerHTML = `<span class="btn-icon" aria-hidden="true">${ICONS[RUN_ICON[q.runMode]] || ICONS.user}</span><span></span>`;
+    pill.lastChild.textContent = `Tú · ${RUN_LABEL[q.runMode] || "manual"}`;
     pill.dataset.tip = "La corriste tú desde el visor. El agente la ve como evidencia de la sesión.";
-    if (p.parent_query_id) {
+    if (q.parent) {
       const from = $(".run-from", el);
       from.hidden = false;
-      from.textContent = `de #${p.parent_query_id.slice(0, 6)}`;
+      from.textContent = `de #${q.parent.slice(0, 6)}`;
       from.dataset.tip = "Ir a la consulta de la que salió";
-      from.addEventListener("click", () => focusCard(p.parent_query_id));
-      const parent = state.cards.get(p.parent_query_id);
+      from.addEventListener("click", () => focusCard(q.parent));
+      const parent = state.cards.get(q.parent);
       if (parent) parent.el.dataset.hasManual = "1";
     }
-    state.manual.push(qid);
   }
-  // Las repeticiones se agrupan bajo la original (las ediciones son otra consulta: solo la enlazan).
-  card.root = manual && p.run_mode === "repeat" && p.parent_query_id ? p.parent_query_id : null;
-  if (card.root) {
-    if (!state.runs.has(card.root)) state.runs.set(card.root, []);
-    state.runs.get(card.root).push(qid);
-    renderRuns(card.root);
-  }
+  if (q.root) renderRuns(q.root);
 
   const can = REPEATABLE.has(p.tool);
   el.querySelectorAll(".repeat").forEach((btn) => {
@@ -1557,129 +1357,54 @@ function setupRuns(card, qid, p) {
   if (p.tool === "cw_query") $(".repeat[data-window='same']", el).dataset.tip = "Re-ejecutar con la misma ventana de tiempo";
   const edit = $(".edit-run", el);
   edit.hidden = !can;
-  edit.addEventListener("click", () => window.manualEditor?.openFrom(qid));
+  edit.addEventListener("click", () => casebook.ui.manualEditor?.openFrom(qid));
   $(".pin", el).addEventListener("click", (e) => togglePin(qid, e.currentTarget));
   paintPin(card);
 }
 
-function settleRun(card, qid, status, rows, live) {
-  card.status = status;
-  card.rows = rows;
-  card.el.querySelectorAll(".repeat").forEach((b) => (b.disabled = false));
-  const root = card.root || (state.runs.has(qid) ? qid : null);
+// La consulta terminó (bien o con error): se puede repetir, y se actualizan sus ejecuciones y comparaciones.
+function settleRun(qid) {
+  const s = state.session;
+  const q = s.queries.get(qid);
+  state.cards.get(qid).el.querySelectorAll(".repeat").forEach((b) => (b.disabled = false));
+  const root = q.root || (s.runs.has(qid) ? qid : null);
   if (root) renderRuns(root);
-  compareWithParent(card);
-  state.runs.get(qid)?.forEach((id) => compareWithParent(state.cards.get(id)));
+  compareWithParent(qid);
+  s.runs.get(qid)?.forEach((id) => compareWithParent(id));
 }
 
 function paintPin(card) {
-  const pinned = state.pinned.has(card.el.dataset.key);
+  const pinned = state.session.pinned.has(card.el.dataset.key);
   card.el.dataset.pinned = pinned ? "1" : "";
   const btn = $(".pin", card.el);
   btn.setAttribute("aria-pressed", String(pinned));
   $("span:last-child", btn).textContent = pinned ? "Fijada" : "Fijar";
 }
 
-function deltaText(rows, base) {
-  if (rows == null || base == null) return "";
-  const d = rows - base;
-  return d === 0 ? "=" : d > 0 ? `+${d}` : `−${-d}`;
-}
-
-// «Ejecuciones» en la original y en cada repetición: quién, cuándo, cuántas filas y la diferencia con la primera.
+// «Ejecuciones» en la original y en cada repetición (ui/runs.js).
 function renderRuns(root) {
-  const base = state.cards.get(root);
-  const ids = [root, ...(state.runs.get(root) || [])].filter((id) => state.cards.has(id));
-  if (!base || ids.length < 2) return;
+  const s = state.session;
+  const ids = [root, ...(s.runs.get(root) || [])].filter((id) => state.cards.has(id) && s.queries.has(id));
+  if (!s.queries.get(root) || ids.length < 2) return;
   for (const owner of ids) {
-    const box = $(".runs", state.cards.get(owner).el);
-    box.hidden = false;
-    const label = document.createElement("span");
-    label.className = "runs-label";
-    label.textContent = "Ejecuciones";
-    box.replaceChildren(label, ...ids.map((id, i) => {
-      const c = state.cards.get(id);
-      const chip = document.createElement("button");
-      chip.className = `run-chip ${c.status}`;
-      chip.setAttribute("aria-current", String(id === owner));
-      const who = c.p.origin === "manual" ? "tú" : "agente";
-      const result = c.status === "running" ? "corriendo" : c.status === "failed" ? "error" : `${c.rows} filas`;
-      const delta = i && c.status === "ok" && base.status === "ok" ? deltaText(c.rows, base.rows) : "";
-      chip.innerHTML = `<b></b><span class="run-meta"></span>${delta ? '<span class="run-delta"></span>' : ""}`;
-      chip.children[0].textContent = String(i + 1);
-      chip.children[1].textContent = `${who} · ${hourFmt.format(new Date(c.ts))} · ${result}`;
-      if (delta) {
-        chip.children[2].textContent = delta;
-        chip.children[2].dataset.sign = delta === "=" ? "0" : delta[0] === "+" ? "up" : "down";
-      }
-      chip.dataset.tip = id === owner ? "Esta ejecución" : "Ir a esta ejecución";
-      chip.addEventListener("click", () => id !== owner && focusCard(id));
-      return chip;
-    }));
+    runsView.chips($(".runs", state.cards.get(owner).el), { ids, owner, query: (id) => s.queries.get(id), pick: focusCard });
   }
 }
 
-// Contra la consulta de origen (repetida o editada): qué filas son nuevas y cuáles ya no están. La clave de fila
-// es _id (OpenSearch), id (MySQL) o @ptr (CloudWatch) si están en las dos; si no, la fila entera.
-function compareWithParent(card) {
-  if (!card?.data || !card.p.parent_query_id) return;
-  const parent = state.cards.get(card.p.parent_query_id);
-  if (!parent?.data) return;
-  const box = $(".run-diff", card.el);
-  const a = parent.data, b = card.data;
-  const short = `#${card.p.parent_query_id.slice(0, 6)}`;
-  box.hidden = false;
-  // Un solo número (un conteo): «7 → 9».
-  if (a.rows.length === 1 && b.rows.length === 1 && a.columns.length === 1 && b.columns.length === 1 &&
-      isNumeric(a.rows[0][0]) && isNumeric(b.rows[0][0])) {
-    const d = Number(b.rows[0][0]) - Number(a.rows[0][0]);
-    box.innerHTML = `<span class="diff-title"></span>`;
-    box.firstChild.textContent = d ? `${a.rows[0][0]} → ${b.rows[0][0]} (${d > 0 ? "+" : "−"}${Math.abs(d)}) respecto de ${short}`
-      : `Mismo valor que ${short}: ${b.rows[0][0]}`;
-    box.dataset.changed = d ? "1" : "0";
-    return;
-  }
-  const keyCol = ["_id", "id", "@ptr"].find((k) => a.columns.includes(k) && b.columns.includes(k));
-  const keyOf = (data) => {
-    const i = keyCol ? data.columns.indexOf(keyCol) : -1;
-    return (r) => (i >= 0 ? String(r[i]) : JSON.stringify(r));
-  };
-  const ka = keyOf(a), kb = keyOf(b);
-  const before = new Map(a.rows.map((r) => [ka(r), r]));
-  const after = new Map(b.rows.map((r) => [kb(r), r]));
-  const added = b.rows.filter((r) => !before.has(kb(r)));
-  const removed = a.rows.filter((r) => !after.has(ka(r)));
-  const same = b.rows.length - added.length;
-  box.dataset.changed = added.length || removed.length ? "1" : "0";
-  if (!added.length && !removed.length) {
-    box.innerHTML = `<span class="diff-title"></span>`;
-    box.firstChild.textContent = `Mismas filas que ${short} (${same})` + (keyCol ? ` · comparadas por ${keyCol}` : "");
-    return;
-  }
-  box.innerHTML = `<span class="diff-title"></span><span class="diff-counts"><b class="diff-add"></b> · <b class="diff-del"></b> · <span class="diff-same"></span></span>
-    <button class="ghost diff-show" aria-expanded="false">Ver diferencias</button><div class="diff-tables" hidden></div>`;
-  $(".diff-title", box).textContent = `Comparada con ${short}` + (keyCol ? ` por ${keyCol}` : "") + ":";
-  $(".diff-add", box).textContent = `+${added.length} nuevas`;
-  $(".diff-del", box).textContent = `−${removed.length} ya no están`;
-  $(".diff-same", box).textContent = `${same} iguales`;
-  const tables = $(".diff-tables", box);
-  const btn = $(".diff-show", box);
-  btn.addEventListener("click", () => {
-    const open = tables.hidden;
-    tables.hidden = !open;
-    btn.setAttribute("aria-expanded", String(open));
-    btn.textContent = open ? "Ocultar diferencias" : "Ver diferencias";
-    if (open && !tables.childElementCount) {
-      if (added.length) tables.append(tableBlock({ name: "Nuevas", columns: b.columns, rows: added }, card.el));
-      if (removed.length) tables.append(tableBlock({ name: `Ya no están (estaban en ${short})`, columns: a.columns, rows: removed }, card.el));
-      refreshEmailVisibility(card.el);  // las tablas se agregan después de dibujarse: también ocultan correos
-    }
-  });
+// Contra la consulta de origen (repetida o editada): ui/runs.js.
+function compareWithParent(qid) {
+  const s = state.session;
+  const q = s.queries.get(qid);
+  const card = state.cards.get(qid);
+  if (!q?.result || !q.parent || !card) return;
+  const parent = s.queries.get(q.parent);
+  if (!parent?.result) return;
+  runsView.diff($(".run-diff", card.el), { a: parent.result, b: q.result, parentId: q.parent, queryEl: card.el });
 }
 
 async function repeatQuery(qid, windowMode, btn) {
   btn.disabled = true;
-  const r = await action(`/api/queries/${qid}/repeat`, { window: windowMode });
+  const r = await actions.repeat(qid, windowMode);
   btn.disabled = false;
   if (!r.ok) return notice("No se pudo repetir", await errorText(r), "fail");
   state.focusNext = (await r.json()).query_id;
@@ -1691,7 +1416,7 @@ async function repeatQuery(qid, windowMode, btn) {
 
 async function togglePin(qid, btn) {
   btn.disabled = true;
-  const r = await action(`/api/queries/${qid}/pin`, { pinned: !state.pinned.has(qid) });
+  const r = await actions.pin(qid, !state.session.pinned.has(qid));
   btn.disabled = false;
   if (!r.ok) notice("No se pudo fijar", await errorText(r), "fail");
 }
@@ -1705,93 +1430,17 @@ async function errorText(r) {
   }
 }
 
-let noticeTimer;
-function notice(title, text, kind = "ok") {
-  const el = $("#manual-notice");
-  el.className = `knowledge-notice manual-notice ${kind}`;
-  el.innerHTML = `<div class="text"><strong></strong><p></p></div><button class="icon-btn" aria-label="Cerrar">${ICONS.close}</button>`;
-  $("strong", el).textContent = title;
-  $("p", el).textContent = text || "";
-  $("p", el).hidden = !text;
-  $("button", el).addEventListener("click", () => (el.hidden = true));
-  el.hidden = false;
-  clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => (el.hidden = true), kind === "fail" ? 9000 : 4000);
-}
-
-function addProgress(card, ts, message) {
-  const li = document.createElement("li");
-  li.textContent = `${timeFmt.format(new Date(ts))} · ${message}`;
-  $(".progress", card.el).append(li);
-}
 
 function showApproval(card, ev) {
-  const panel = $(".approval", card.el);
-  panel.hidden = false;
-  $(".approval-reason", panel).textContent = ev.payload.reason;
-  const buttons = [$(".approve", panel), $(".deny", panel)];
-  buttons.forEach((btn) => {
-    btn.disabled = false;
-    btn.onclick = async () => {
-      buttons.forEach((b) => (b.disabled = true));
-      const r = await action(`/api/queries/${ev.query_id}/approval`, { approve: btn.classList.contains("approve") });
-      if (!r.ok) buttons.forEach((b) => (b.disabled = false));
-    };
-  });
-  const deadline = new Date(ev.ts).getTime() + ev.payload.timeout_s * 1000;
-  const tick = () => {
-    const left = Math.max(0, Math.round((deadline - Date.now()) / 1000));
-    $(".countdown", panel).textContent = left ? `se rechaza sola en ${left} s` : "plazo vencido";
-    if (!left) clearInterval(card.timer);
-  };
   clearInterval(card.timer);
-  card.timer = setInterval(tick, 1000);
-  tick();
+  card.timer = approvalPanel.show($(".approval", card.el), {
+    reason: ev.payload.reason, ts: ev.ts, timeoutS: ev.payload.timeout_s,
+    decide: (approve) => actions.approve(ev.query_id, approve),
+  });
 }
 
 function hideApproval(card) {
-  clearInterval(card.timer);
-  $(".approval", card.el).hidden = true;
-  if (card.waiting) {
-    card.waiting = false;
-    state.waiting -= 1;
-  }
-}
-
-function queryCard(ev, p) {
-  const el = $("#tpl-query").content.firstElementChild.cloneNode(true);
-  fillIcons(el);
-  wireResult(el);
-  const svc = svcOf(p.tool);
-  el.dataset.key = ev.query_id;
-  el.dataset.kind = svc || "other";
-  if (svc) {
-    el.classList.add(`svc-${svc}`);
-    $(".svc-icon", el).innerHTML = ICONS[svc];
-    $(".svc-icon", el).dataset.tip = SERVICES[svc];
-  }
-  $(".tool", el).textContent = p.tool;
-  const env = p.params?.env;
-  if (env && env !== "default") {  // «default»: una fuente sin `environment`, no dice nada
-    const pill = $(".env-pill", el);
-    pill.hidden = false;
-    pill.textContent = env.toUpperCase();
-    pill.dataset.tone = envTone(env);
-    pill.dataset.tip = `Entorno ${env}`;
-  }
-  $(".purpose", el).textContent = p.purpose || "consulta";
-  $("time", el).textContent = timeFmt.format(new Date(ev.ts));
-  const text = p.query || p.params?.sql || p.params?.query;
-  if (text) {
-    const btn = $(".copy-query", el);
-    btn.hidden = false;
-    btn.addEventListener("click", async (e) => {
-      const button = e.currentTarget;
-      await navigator.clipboard.writeText(emailDisplay(el, text));
-      flash(button, "Copiada");
-    });
-  }
-  return el;
+  approvalPanel.hide($(".approval", card.el), card.timer);
 }
 
 // --- lista e inspector ------------------------------------------------------------------------------------
@@ -1816,7 +1465,6 @@ function makeRow(el) {
   return row;
 }
 
-const msText = (ms) => (ms == null ? "" : ms >= 1000 ? `${(ms / 1000).toFixed(ms >= 10000 ? 0 : 1)}k` : String(ms));
 
 function syncRow(row) {
   if (!row) return;
@@ -1825,14 +1473,14 @@ function syncRow(row) {
     if (el.dataset[k] !== undefined) row.dataset[k] = el.dataset[k];
     else delete row.dataset[k];
   }
-  const q = state.cards.get(el.dataset.key);
+  const q = state.session.queries.get(el.dataset.key);
   const cls = el.classList;
   let st = "ok", svc = el.dataset.kind || "", env = "", text = "", rowsN = "", ms = "", meta = "";
   if (q) {
     st = el.dataset.status || q.status;
-    svc = q.svc || q.p.tool;
-    env = q.p.params?.env && q.p.params.env !== "default" ? q.p.params.env : "";
-    text = q.p.purpose || q.p.tool;
+    svc = q.svc || q.tool;
+    env = q.env || "";
+    text = q.purpose || q.tool;
     rowsN = q.status === "ok" && q.rows != null ? String(q.rows) : "";
     ms = msText(q.ms);
     const secs = q.ms == null ? "" : q.ms >= 1000 ? `${(q.ms / 1000).toFixed(1)} s` : `${q.ms} ms`;
@@ -1931,11 +1579,8 @@ function selectCard(key, { quiet = false } = {}) {
   showInspector();
   if (state.selected !== prev) $("#inspector").scrollTop = 0;
   if (!quiet && state.current != null && currentView() === "sessions") {
-    const hash = `#/sessions/${state.current}${state.selected ? `/${state.selected}` : ""}`;
-    if (location.hash !== hash) {
-      if (isMobile() && state.selected) history.pushState({ mobile: true }, "", hash);
-      else history.replaceState(null, "", hash);
-    }
+    const push = isMobile() && !!state.selected;
+    router.replace({ session: state.current, card: state.selected }, { push, state: push ? { mobile: true } : null });
     setMobileScreen();
   }
 }
@@ -1960,214 +1605,6 @@ function moveSelection(delta) {
   const next = visible[Math.max(0, Math.min(visible.length - 1, i < 0 ? 0 : i + delta))];
   selectCard(next.dataset.key);
   next.scrollIntoView({ block: "nearest" });
-}
-
-document.addEventListener("keydown", (e) => {
-  if (currentView() !== "sessions" || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.target.closest?.("input, textarea, select, [contenteditable], dialog")) return;
-  if (document.querySelector("dialog[open]")) return;
-  if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); moveSelection(1); }
-  else if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); moveSelection(-1); }
-  else if (e.key === "/") {
-    const input = $("#session-head .card-search");
-    if (input) { e.preventDefault(); input.focus(); }
-  }
-});
-
-function bump(svc, delta) {
-  if (!svc) return;
-  const st = state.stats[svc];
-  for (const [k, v] of Object.entries(delta)) st[k] += v;
-}
-
-function setStatus(el, cls, label) {
-  el.dataset.status = cls;
-  const s = $(".status", el);
-  s.className = `status ${cls}`;
-  s.textContent = label;
-}
-
-// El color de la etiqueta del entorno (va después del ícono del servicio): prod (y prod-archive, production…) en rojo, para que se note; los nombres
-// conocidos con su color y cualquier otro, siempre el mismo de una paleta fija.
-const ENV_TONES = ["note", "ok"];  // sin azul ni naranja (MySQL y CloudWatch) ni rosa (se confunde con prod)
-function envTone(env) {
-  const name = env.toLowerCase();
-  if (/^(prod|prd|production|live)\b/.test(name)) return "prod";
-  if (/^(qa|test|testing|uat)\b/.test(name)) return "qa";
-  if (/^(staging|stage|stg|preprod|pre)\b/.test(name)) return "staging";
-  if (/^(dev|develop|development|local|lab|sandbox)\b/.test(name)) return "dev";
-  let h = 0;
-  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return ENV_TONES[h % ENV_TONES.length];
-}
-
-function metaText(p) {
-  const parts = [`${p.rows} filas`, `${p.duration_ms} ms`];
-  if (p.meta?.cost_usd != null) parts.push(`$${Number(p.meta.cost_usd).toFixed(4)}`);
-  else if (p.meta?.estimated_cost_usd != null) parts.push(`estimado $${Number(p.meta.estimated_cost_usd).toFixed(4)}`);
-  if (p.meta?.total_hits != null) parts.push(`${p.meta.total_hits} hits totales`);
-  if (p.meta?.truncated) parts.push("truncado");
-  return parts.join(" · ");
-}
-
-function esc(text) {
-  const d = document.createElement("div");
-  d.textContent = text;
-  return d.innerHTML;
-}
-
-// --- tabla de resultados ---------------------------------------------------------------------------------
-
-// La ocultación es visual: los originales se conservan en el historial y para el agente.
-const emailText = new WeakMap();
-function maskEmails(text) {
-  return text.replace(/\b([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g, "$1***@$2");
-}
-function emailDisplay(el, text) {
-  return el.dataset.emailsVisible === "true" ? text : maskEmails(text);
-}
-function refreshEmailVisibility(el) {
-  const button = $(".toggle-emails", el);
-  if (!button) return;
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  let node, hasEmails = false;
-  while ((node = walker.nextNode())) {
-    if (node.parentElement.closest("button")) continue;
-    const previous = emailText.get(node);
-    const raw = previous && node.nodeValue === previous.shown ? previous.raw : node.nodeValue;
-    const shown = emailDisplay(el, raw);
-    if (maskEmails(raw) !== raw) hasEmails = true;
-    emailText.set(node, { raw, shown });
-    if (node.nodeValue !== shown) node.nodeValue = shown;
-  }
-  button.hidden = !hasEmails;
-  const visible = el.dataset.emailsVisible === "true";
-  button.textContent = visible ? "Ocultar correos" : "Mostrar correos";
-  button.setAttribute("aria-pressed", String(visible));
-}
-
-function wireResult(el) {
-  $(".toggle-emails", el).addEventListener("click", () => {
-    el.dataset.emailsVisible = String(el.dataset.emailsVisible !== "true");
-    refreshEmailVisibility(el);
-  });
-  el.querySelectorAll(".insp-tabs button").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      el.querySelectorAll(".insp-tabs button").forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
-      el.querySelectorAll(".tab-panel").forEach((panel) => (panel.hidden = panel.dataset.panel !== btn.dataset.tab));
-      if (btn.dataset.tab === "query") {
-        $(".query-full", el).textContent = $(".query-text", el).textContent || "Sin texto de consulta: mira los parámetros.";
-        $(".progress-label", el).hidden = !$(".progress", el).childElementCount;
-        refreshEmailVisibility(el);
-      }
-    })
-  );
-}
-
-function renderResult(card) {
-  const { el, data } = card;
-  $(".result", el).hidden = false;
-  const tables = [{ name: data.tables?.length ? "resultado" : "", columns: data.columns, rows: data.rows }, ...(data.tables || [])];
-  const raw = data.raw ?? data.rows.map((r) => Object.fromEntries(data.columns.map((c, i) => [c, r[i]])));
-  $(".json", el).textContent = JSON.stringify(raw, null, 2);
-  $(".tables", el).replaceChildren(...tables.filter((t) => t.columns.length).map((table) => tableBlock(table, el)));
-}
-
-function tableBlock({ name, columns, rows }, queryEl) {
-  const block = $("#tpl-table").content.firstElementChild.cloneNode(true);
-  $(".table-name", block).textContent = name;
-  $(".table-count", block).textContent = name ? `${rows.length} filas` : "";
-
-  const numeric = columns.map((_, i) => rows.length > 0 && rows.every((r) => r[i] == null || isNumeric(r[i])));
-  const view = { sortCol: null, dir: 1, filter: "" };
-
-  const thead = $("thead", block);
-  const tr = document.createElement("tr");
-  columns.forEach((c, i) => {
-    const th = document.createElement("th");
-    th.textContent = c;
-    th.addEventListener("click", () => {
-      view.dir = view.sortCol === i ? -view.dir : 1;
-      view.sortCol = i;
-      thead.querySelectorAll("th").forEach((h) => h.removeAttribute("data-sort"));
-      th.dataset.sort = view.dir === 1 ? "asc" : "desc";
-      draw();
-    });
-    tr.append(th);
-  });
-  thead.replaceChildren(tr);
-
-  $(".filter", block).addEventListener("input", (e) => {
-    view.filter = e.target.value.toLowerCase();
-    draw();
-  });
-  $(".copy-csv", block).addEventListener("click", async (e) => {
-    const button = e.currentTarget;
-    await navigator.clipboard.writeText(emailDisplay(queryEl, toCsv(columns, visibleRows())));
-    flash(button, "Copiado");
-  });
-
-  function visibleRows() {
-    let out = rows;
-    if (view.filter) out = out.filter((r) => r.some((v) => cell(v).toLowerCase().includes(view.filter)));
-    if (view.sortCol != null) {
-      const i = view.sortCol;
-      out = [...out].sort((a, b) => compare(a[i], b[i]) * view.dir);
-    }
-    return out;
-  }
-
-  function draw() {
-    $("tbody", block).replaceChildren(
-      ...visibleRows().map((r) => {
-        const row = document.createElement("tr");
-        r.forEach((v, i) => {
-          const td = document.createElement("td");
-          td.textContent = cell(v);
-          td.dataset.col = columns[i];
-          if (numeric[i]) td.className = "num";
-          row.append(td);
-        });
-        return row;
-      })
-    );
-    refreshEmailVisibility(queryEl);
-  }
-  draw();
-  return block;
-}
-
-// Cambia el texto del botón un momento (respeta el ícono si lo tiene).
-function flash(btn, text) {
-  const label = btn.querySelector("span:last-child") || btn;
-  const original = label.textContent;
-  label.textContent = text;
-  setTimeout(() => (label.textContent = original), 1200);
-}
-
-function cell(v) {
-  if (v == null) return "";
-  return typeof v === "object" ? JSON.stringify(v) : String(v);
-}
-
-// CloudWatch devuelve los números como texto ("51877").
-function isNumeric(v) {
-  return typeof v === "number" || (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v));
-}
-
-function compare(a, b) {
-  if (a == null) return b == null ? 0 : 1;
-  if (b == null) return -1;
-  if (isNumeric(a) && isNumeric(b)) return Number(a) - Number(b);
-  return cell(a).localeCompare(cell(b), undefined, { numeric: true });
-}
-
-function toCsv(columns, rows) {
-  const q = (v) => {
-    const s = cell(v);
-    return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
-  };
-  return [columns.map(q).join(","), ...rows.map((r) => r.map(q).join(","))].join("\n");
 }
 
 // --- conexiones ------------------------------------------------------------------------------------------
@@ -2241,41 +1678,10 @@ function setConnWhen(text, tip = "") {
   $("#conn-when").dataset.tip = tip;
 }
 
-// Popovers de la barra de estado (conexiones y Slack): se abren arriba del botón y se cierran con Esc o clic afuera.
-const popovers = (() => {
-  let open = null;
-  function show(pop, button) {
-    if (open && open.pop !== pop) hide();
-    pop.hidden = false;
-    button.setAttribute("aria-expanded", "true");
-    const r = button.getBoundingClientRect();
-    const w = pop.offsetWidth;
-    pop.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, r.left))}px`;
-    pop.style.bottom = `${window.innerHeight - r.top + 6}px`;
-    open = { pop, button };
-  }
-  function hide() {
-    if (!open) return;
-    open.pop.hidden = true;
-    open.button.setAttribute("aria-expanded", "false");
-    open = null;
-  }
-  function toggle(pop, button) {
-    if (open?.pop === pop) hide();
-    else show(pop, button);
-  }
-  document.addEventListener("click", (e) => {
-    if (!open || open.pop.contains(e.target) || open.button.contains(e.target)) return;
-    // Un clic en un diálogo abierto desde el popover (elegir un mensaje de Slack) no lo cierra.
-    if (e.target.closest?.("dialog")) return;
-    hide();
-  });
-  document.addEventListener("keydown", (e) => e.key === "Escape" && open && !document.querySelector("dialog[open]") && hide());
-  return { show, hide, toggle, isOpen: (pop) => open?.pop === pop };
-})();
 
 // El resumen del popover de conexiones. expand() lo abre (lo usa la guía).
-const connPanel = (() => {
+let connPanel = null;
+function createConnPanel() {
   const summary = $("#conn-summary");
   $("#sb-conns").addEventListener("click", () => popovers.toggle($("#conn-pop"), $("#sb-conns")));
   $("#sb-msum").addEventListener("click", () => popovers.toggle($("#conn-pop"), $("#sb-msum")));
@@ -2290,7 +1696,7 @@ const connPanel = (() => {
     summary.innerHTML = parts.join("");
   }
   return { update, expand: () => popovers.show($("#conn-pop"), isMobile() ? $("#sb-msum") : $("#sb-conns")) };
-})();
+}
 
 // Corre doctor en el servidor (sin reparar túneles). Lo usan el panel lateral y Ajustes.
 let rechecking = null;
@@ -2304,7 +1710,7 @@ function recheckHealth() {
   rechecking = (async () => {
     let failed = null;
     try {
-      const r = await action("/api/health");
+      const r = await actions.recheckHealth();
       if (r.ok) renderHealth(await r.json());
       else failed = `el servidor respondió HTTP ${r.status}`;
     } catch (err) {
@@ -2323,96 +1729,33 @@ function recheckHealth() {
   })();
   return rechecking;
 }
-$("#recheck").innerHTML = ICONS.refresh;
-$("#recheck").addEventListener("click", recheckHealth);
-
 // --- en vivo ---------------------------------------------------------------------------------------------
 
-// En vivo por SSE. Si los eventos no llegan (un proxy que no deja pasar Server-Sent Events: entrega los headers y se
-// guarda el resto), se piden cada poco a /api/events: lo mismo, más lento.
-// Lo que cuenta es el «hello» que el servidor manda al abrir, no onopen: onopen llega igual con el stream retenido.
-const SSE_GRACE_MS = 8000;
-const POLL_MS = 1500;
-let streamCursor = 0;
-
-function connect(after) {
-  streamCursor = after;
-  const src = new EventSource(`/api/stream?after=${after}`);
-  let opened = false;
-  const fallback = setTimeout(() => {
-    if (opened) return;
-    src.close();
-    poll();
-  }, SSE_GRACE_MS);
-  src.addEventListener("hello", () => {
-    opened = true;
-    clearTimeout(fallback);
-    $("#conn").classList.add("live");
-  });
-  src.onopen = () => opened && $("#conn").classList.add("live");
-  src.onerror = () => {
-    $("#conn").classList.remove("live");
-    void pwa.lost();
-  };
-  src.onmessage = (msg) => handleStreamEvent(JSON.parse(msg.data));
-}
-
-async function poll() {
+// En vivo: core/stream.js (SSE, o por pedidos si el SSE no llega). Aquí solo el punto de la barra de estado.
+function streamStatus(status) {
   const conn = $("#conn");
-  conn.dataset.tip = "En vivo por consultas periódicas (el SSE no conecta)";
-  for (;;) {
-    try {
-      const events = await fetch(`/api/events?after=${streamCursor}`).then((r) => (r.ok ? r.json() : Promise.reject(r)));
-      conn.classList.add("live");
-      for (const ev of events) await handleStreamEvent(ev);
-    } catch {
-      conn.classList.remove("live");
-      void pwa.lost();
-    }
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-  }
+  if (status === "polling") conn.dataset.tip = "En vivo por consultas periódicas (el SSE no conecta)";
+  conn.classList.toggle("live", status !== "lost");
+  if (status === "lost") void pwa.lost();
 }
 
 async function handleStreamEvent(ev) {
-  if (ev.id > streamCursor) streamCursor = ev.id;
   // En la demo de la guía no se pinta nada real; al salir se recarga todo.
-  if (typeof onboarding !== "undefined" && onboarding.demo) return;
-  if (ev.type === "session.started" || ev.type === "session.resumed") {
-    await loadSessions();
-    if ($("#follow").checked || state.current == null) {
-      // En Ajustes no se cambia de pantalla: la sesión nueva queda lista para cuando vuelva.
-      if (currentView() === "sessions") location.hash = `#/sessions/${ev.session_id}`;
-      else await openSession(ev.session_id);
-      return;
-    }
-  } else {
-    const s = state.sessions.find((x) => x.id === ev.session_id);
-    if (s) {
-      if (ev.type === "loop.updated" && (!s.loop || s.loop.revision <= ev.payload.loop.revision)) s.loop = ev.payload.loop;
-      if (ev.type === "session.updated") {
-        s.name = ev.payload.name;
-        s.card = ev.payload.card;
-      }
-      if (ev.type !== "slack.progress") s.events += 1;
-      s.last_event_at = ev.ts;
-      s.last_event_id = ev.id;
-      if (ev.type === "query.failed" || ev.type === "query.rejected") s.errors += 1;
-      if (ev.type === "slack") s.slack = 1;
-    }
-    if (ev.type === "health" && ev.session_id !== state.current) renderHealth({ ts: ev.ts, checks: ev.payload.checks });
+  if (onboarding?.demo) return;
+  const started = await session.receive(ev); // la lista de sesiones y el modelo (core/session.js)
+  if (started && ($("#follow").checked || state.current == null)) {
+    // En Ajustes no se cambia de pantalla: la sesión nueva queda lista para cuando vuelva.
+    if (currentView() === "sessions") router.go({ session: ev.session_id });
+    else await openSession(ev.session_id);
+    return;
   }
-  applyEvent(ev, true);
+  if (ev.type === "health" && ev.session_id !== state.current) renderHealth({ ts: ev.ts, checks: ev.payload.checks });
   renderSessions();
 }
 
 // --- pantallas: #/sessions/<id>[/<tarjeta>] y #/settings ------------------------------------------------
 
-function currentView() {
-  if (location.hash.startsWith("#/settings")) return "settings";
-  if (location.hash.startsWith("#/knowledge")) return "knowledge";
-  if (location.hash.startsWith("#/skills")) return "skills";
-  return "sessions";
-}
+const currentView = () => router.current().view;
 
 function showView(view) {
   $("#sessions-view").hidden = view !== "sessions";
@@ -2454,22 +1797,15 @@ function route() {
   setMobileScreen();
   if (id == null) {
     // "#/sessions" a secas (el link del rail): en escritorio vuelve a la sesión abierta; en mobile es la lista.
-    if (state.current != null && !isMobile()) history.replaceState(null, "", `#/sessions/${state.current}`);
+    if (state.current != null && !isMobile()) router.replace({ session: state.current });
     return;
   }
   if (id !== state.current) openSession(id);
   else if (cardKeyFromHash()) focusCard(cardKeyFromHash());
 }
 
-window.addEventListener("hashchange", route);
 
 // Los "hace X min" envejecen solos.
-setInterval(() => {
-  renderSessions();
-  renderHead();
-  if (health && !rechecking && !recheckFailed) $("#conn-when").textContent = `revisado ${relTime(health.ts)}`;
-}, 30_000);
-
 // --- búsqueda entre sesiones -----------------------------------------------------------------------------
 
 const KIND = {
@@ -2483,11 +1819,6 @@ const KIND = {
 };
 
 let searchTimer;
-$("#search").addEventListener("input", (e) => {
-  clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => runSearch(e.target.value.trim()), 250);
-});
-
 async function runSearch(q) {
   const results = $("#search-results");
   const searching = q.length >= 2;
@@ -2497,7 +1828,7 @@ async function runSearch(q) {
   else renderSessions();
   results.hidden = !searching;
   if (!searching) return;
-  const hits = await fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.json());
+  const hits = await actions.search(q);
   if ($("#search").value.trim() !== q) return; // llegó tarde: ya se escribió otra cosa
   if (!hits.length) {
     results.innerHTML = `<p class="empty">Sin resultados.</p>`;
@@ -2532,7 +1863,8 @@ function highlight(el, text, q) {
 
 // --- visor remoto: estado en la barra, link, copiar y apagar ------------------------------------------------------
 // Lo enciende el agente (remote_start) o `casebook remote start`; aquí se ve, se copia el link y se apaga.
-const remoteView = (() => {
+let remoteView = null;
+function createRemoteView() {
   const bar = $("#sb-remote");
   const pop = $("#remote-pop");
   let st = null;
@@ -2540,8 +1872,7 @@ const remoteView = (() => {
 
   async function refresh() {
     if (busy) return;
-    const q = state.current != null ? `?session_id=${state.current}` : "";
-    const fresh = await fetch(`/api/remote${q}`).then((r) => (r.ok ? r.json() : null), () => null);
+    const fresh = await actions.remote(state.current);
     if (busy) return;
     // Un error de encendido se queda a la vista hasta el próximo intento, aunque el servidor no lo guarde.
     st = fresh && !fresh.active && !fresh.error && st?.error ? { ...fresh, error: st.error } : fresh;
@@ -2571,7 +1902,7 @@ const remoteView = (() => {
     btn.disabled = true;
     busy = true;
     $("#remote-status").textContent = "Encendiendo Tailscale Serve…";
-    const r = await action("/api/remote/start", { session_id: state.current }).catch(() => null);
+    const r = await actions.remoteStart(state.current).catch(() => null);
     busy = false;
     btn.disabled = false;
     if (!r) {
@@ -2590,7 +1921,7 @@ const remoteView = (() => {
   }
 
   async function stop() {
-    const r = await action("/api/remote/stop");
+    const r = await actions.remoteStop();
     st = r.ok ? await r.json() : st;
     render();
     popovers.hide();
@@ -2607,7 +1938,7 @@ const remoteView = (() => {
   });
   $("#remote-stop").addEventListener("click", stop);
   $("#remote-start").addEventListener("click", start);
-  setInterval(refresh, 15_000);
+  lifetime.every(refresh, 15_000);
   return {
     refresh,
     start: () => {
@@ -2620,26 +1951,17 @@ const remoteView = (() => {
       return !!st?.active;
     },
   };
-})();
+}
 
 // --- pestañas de casos ------------------------------------------------------------------------------------
 // Los casos abiertos, en el orden en que se abrieron. Se recuerdan en este navegador; abrir una sesión (a mano o
 // porque «seguir activa» saltó a ella) le agrega su pestaña.
-const TABS_KEY = "casebook-tabs";
 const MAX_TABS = 8;
-state.tabs = (() => {
-  try {
-    const ids = JSON.parse(localStorage.getItem(TABS_KEY) || "[]");
-    return Array.isArray(ids) ? ids.filter(Number.isInteger) : [];
-  } catch {
-    return [];
-  }
-})();
+state.tabs = prefs.tabs();
 
 function saveTabs() {
-  try {
-    localStorage.setItem(TABS_KEY, JSON.stringify(state.tabs));
-  } catch {}
+  prefs.saveTabs(state.tabs);
+  store.touch("tabs");
 }
 
 function openTab(id) {
@@ -2657,18 +1979,16 @@ function closeTab(id) {
   saveTabs();
   if (id !== state.current) return renderTabs();
   const next = state.tabs[i] ?? state.tabs[i - 1];
-  if (next != null) location.hash = `#/sessions/${next}`;
+  if (next != null) router.go({ session: next });
   else {
-    history.replaceState(null, "", "#/sessions");
+    router.replace({});
     openSession(null);
   }
 }
 
 // El punto de la pestaña: ámbar si está en curso o analizándose, rojo si tuvo errores, verde si no.
 function tabTone(s) {
-  if (s.id === state.analyzingSession) return "running";
-  if (s.id === state.current && Object.values(state.stats).some((st) => st.running)) return "running";
-  return s.errors ? "fail" : "ok";
+  return sessionRunning(s) ? "running" : s.errors ? "fail" : "ok";
 }
 
 function tabLabel(s) {
@@ -2707,18 +2027,17 @@ function renderTabs() {
   }));
 }
 
-$("#tab-add").addEventListener("click", () => palette.open());
-
 // --- paleta de comandos (⌘K) -----------------------------------------------------------------------------
 // Ir a un caso (la lista de sesiones con sus filtros), buscar texto en todas las sesiones y correr un comando.
-const palette = (() => {
+let palette = null;
+function createPalette() {
   const dialog = $("#palette");
   const input = $("#search");
   const COMMANDS = [
-    { label: "Nueva consulta en esta sesión", icon: "plus", when: () => state.current != null, run: () => window.manualEditor?.openNew() },
-    { label: "Resumen de la sesión", icon: "health", when: () => state.current != null, run: () => { location.hash = `#/sessions/${state.current}`; selectCard(SUMMARY); } },
+    { label: "Nueva consulta en esta sesión", icon: "plus", when: () => state.current != null, run: () => casebook.ui.manualEditor?.openNew() },
+    { label: "Resumen de la sesión", icon: "health", when: () => state.current != null, run: () => { router.go({ session: state.current }); selectCard(SUMMARY); } },
     { label: "Copiar la sesión en Markdown", icon: "copy", when: () => state.current != null, run: async () => {
-      const md = await fetch(`/api/sessions/${state.current}/export.md`).then((r) => r.text());
+      const md = await actions.exportMarkdown(state.current);
       await navigator.clipboard.writeText(md);
       notice("Copiado", "La investigación quedó en el portapapeles en Markdown.");
     } },
@@ -2726,9 +2045,9 @@ const palette = (() => {
     { label: "Encender el visor remoto", icon: "external", when: () => !remoteView.active, run: () => remoteView.start() },
     { label: "Visor remoto: link y apagar", icon: "external", when: () => remoteView.active, run: () => popovers.show($("#remote-pop"), $("#sb-remote")) },
     { label: "Slack: vigilancia y análisis", icon: "slack", when: () => !$("#sb-slack").hidden, run: () => popovers.show($("#slack-pop"), $("#sb-slack")) },
-    { label: "Conocimiento", icon: "db", run: () => (location.hash = "#/knowledge") },
-    { label: "Skills", icon: "skills", run: () => (location.hash = "#/skills") },
-    { label: "Ajustes", icon: "settings", run: () => (location.hash = "#/settings") },
+    { label: "Conocimiento", icon: "db", run: () => router.go({ view: "knowledge" }) },
+    { label: "Skills", icon: "skills", run: () => router.go({ view: "skills" }) },
+    { label: "Ajustes", icon: "settings", run: () => router.go({ view: "settings" }) },
   ];
 
   function renderCommands() {
@@ -2798,7 +2117,7 @@ const palette = (() => {
     if (e.target.closest("#sessions a, #search-results a")) close();
   });
   $("#cmdk-open").addEventListener("click", open);
-  document.addEventListener("keydown", (e) => {
+  lifetime.listen(document, "keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       if (dialog.open) close();
@@ -2811,7 +2130,7 @@ const palette = (() => {
     $("#tab-add").dataset.tip = "Abrir otro caso (Ctrl K)";
   }
   return { open, close };
-})();
+}
 
 // --- mobile: tres pantallas, Casos → Caso → Consulta ----------------------------------------------------------
 // La pantalla sale de la dirección: #/sessions (casos), #/sessions/<id> (el caso), #/sessions/<id>/<clave> (la
@@ -2828,25 +2147,8 @@ function setMobileScreen() {
   $(".list-col").classList.remove("menu-open");
   $("#m-more").setAttribute("aria-expanded", "false");
 }
-mobileQuery.addEventListener("change", () => {
-  setMobileScreen();
-  renderMobileCases();
-});
-
 // «‹ SUP-42»: si se llegó desde el caso, atrás; si se abrió el link directo, al caso.
-$("#m-back-case").addEventListener("click", () => {
-  if (history.state?.mobile) history.back();
-  else location.hash = `#/sessions/${state.current}`;
-});
-$("#m-new-query").addEventListener("click", () => window.manualEditor?.openNew());
-$("#m-palette").addEventListener("click", () => palette.open());
 // «⋯» del caso: muestra las acciones de la sesión (resumen, consulta, card, Markdown) y el loop.
-$("#m-more").addEventListener("click", (e) => {
-  const open = !$(".list-col").classList.contains("menu-open");
-  $(".list-col").classList.toggle("menu-open", open);
-  e.currentTarget.setAttribute("aria-expanded", String(open));
-});
-
 // La lista de casos: filtros propios (todos, cards, slack, errores), búsqueda y agrupada por día.
 const mobileCases = { filter: "all", text: "", hits: [] };
 const M_FILTERS = [
@@ -2856,13 +2158,7 @@ const M_FILTERS = [
   { key: "errors", label: "errores", test: (s) => s.errors > 0 },
 ];
 
-function caseState(s) {
-  if (s.id === state.analyzingSession || (s.id === state.current && Object.values(state.stats).some((st) => st.running)))
-    return { label: "en curso", tone: "running" };
-  if (s.errors) return { label: "con errores", tone: "fail" };
-  if (["completed", "stopped"].includes(s.loop?.status)) return { label: "cerrado", tone: "closed" };
-  return { label: "", tone: "ok" };
-}
+const caseState = (s) => selectors.caseState(s, { running: sessionRunning(s) });
 
 function dayLabel(ts) {
   const d = new Date(ts);
@@ -2936,105 +2232,187 @@ function renderMobileCases() {
 }
 
 let mobileSearchTimer;
-$("#m-search").addEventListener("input", (e) => {
-  mobileCases.text = e.target.value.trim();
-  renderMobileCases();
-  clearTimeout(mobileSearchTimer);
-  mobileSearchTimer = setTimeout(async () => {
-    const q = mobileCases.text;
-    mobileCases.hits = q.length >= 2 ? await fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.json(), () => []) : [];
-    if (q === mobileCases.text) renderMobileCases();
-  }, 250);
+
+// --- montar y desmontar ------------------------------------------------------------------------------------
+
+casebook.templates.register({
+  id: "consola",
+  async mount(root) {
+    root.innerHTML = CONSOLA_MARKUP;
+    fillIcons(root);
+    palette = createPalette();
+    remoteView = createRemoteView();
+    connPanel = createConnPanel();
+    threadCheck = createThreadCheck();
+    runCard = createRunCard();
+    document.querySelectorAll(".seg-btn").forEach((btn) =>
+      btn.addEventListener("click", () => setSessionFilter({ origin: btn.dataset.origin }))
+    );
+    document.querySelectorAll(".chip-toggle").forEach((btn) =>
+      btn.addEventListener("click", () => setSessionFilter({ [btn.dataset.refine]: !state.sessionFilter[btn.dataset.refine] }))
+    );
+    $("#pager-prev").addEventListener("click", () => goSessionPage(-1));
+    $("#pager-next").addEventListener("click", () => goSessionPage(1));
+    cardModal = $("#card-modal");
+    cardModal.addEventListener("close", closeCardModal);
+    // Clic en el fondo (fuera del contenido) cierra.
+    cardModal.addEventListener("click", (e) => e.target === cardModal && cardModal.close());
+    $(".modal-close", cardModal).addEventListener("click", () => cardModal.close());
+    $(".modal-goto", cardModal).addEventListener("click", () => {
+      // El evento close llega después: la tarjeta tiene que volver al timeline antes de buscarla.
+      closeCardModal();
+      focusCard(cardModal.dataset.key);
+    });
+    $("#conclusion .conc-label").addEventListener("click", () => focusCard($("#conclusion").dataset.key));
+    $("#conclusion .conc-text").addEventListener("click", () => focusCard($("#conclusion").dataset.key));
+    document.querySelectorAll("#conclusion .conc-copy").forEach((button) =>
+      button.addEventListener("click", (e) => $("#conclusion").conclusion && copyDraft(e.currentTarget, $("#conclusion").conclusion))
+    );
+    document.querySelectorAll("#sum-draft .copy-draft").forEach((button) =>
+      button.addEventListener("click", (e) => state.session.draft && copyDraft(e.currentTarget, state.session.draft.text))
+    );
+    $("#sum-draft .see-draft").addEventListener("click", () => state.session.draft && focusCard(state.session.draft.key));
+    lifetime.onEnd(store.subscribe(renderBatch));
+    lifetime.listen(document, "keydown", (e) => {
+      if (currentView() !== "sessions" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.target.closest?.("input, textarea, select, [contenteditable], dialog")) return;
+      if (document.querySelector("dialog[open]")) return;
+      if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); moveSelection(1); }
+      else if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); moveSelection(-1); }
+      else if (e.key === "/") {
+        const input = $("#session-head .card-search");
+        if (input) { e.preventDefault(); input.focus(); }
+      }
+    });
+    $("#recheck").innerHTML = ICONS.refresh;
+    $("#recheck").addEventListener("click", recheckHealth);
+    lifetime.onEnd(router.onChange(route));
+    lifetime.every(() => {
+      renderSessions();
+      renderHead();
+      if (health && !rechecking && !recheckFailed) $("#conn-when").textContent = `revisado ${relTime(health.ts)}`;
+    }, 30_000);
+    $("#search").addEventListener("input", (e) => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => runSearch(e.target.value.trim()), 250);
+    });
+    $("#tab-add").addEventListener("click", () => palette.open());
+    lifetime.listen(mobileQuery, "change", () => {
+      setMobileScreen();
+      renderMobileCases();
+    });
+    $("#m-back-case").addEventListener("click", () => {
+      if (history.state?.mobile) history.back();
+      else router.go({ session: state.current });
+    });
+    $("#m-new-query").addEventListener("click", () => casebook.ui.manualEditor?.openNew());
+    $("#m-palette").addEventListener("click", () => palette.open());
+    $("#m-more").addEventListener("click", (e) => {
+      const open = !$(".list-col").classList.contains("menu-open");
+      $(".list-col").classList.toggle("menu-open", open);
+      e.currentTarget.setAttribute("aria-expanded", String(open));
+    });
+    $("#m-search").addEventListener("input", (e) => {
+      mobileCases.text = e.target.value.trim();
+      renderMobileCases();
+      clearTimeout(mobileSearchTimer);
+      mobileSearchTimer = setTimeout(async () => {
+        const q = mobileCases.text;
+        mobileCases.hits = q.length >= 2 ? await actions.search(q).catch(() => []) : [];
+        if (q === mobileCases.text) renderMobileCases();
+      }, 250);
+    });
+    // --- ancho de la lista: el borde con el inspector se arrastra (o ←/→ con el foco), doble clic vuelve al de siempre ---
+    (() => {
+      const KEY = "casebook-list-w", MIN = 360, MIN_INSPECTOR = 420;
+      const handle = $("#list-resize"), consoleEl = $("#sessions-view"), list = $(".list-col");
+      if (!handle || !consoleEl || !list) return;
+      let wanted = null; // el ancho que eligió; si la ventana se achica se ajusta, pero vuelve a este al agrandarla
+      try { wanted = Number(localStorage.getItem(KEY)) || null; } catch {}
+      const max = () => Math.max(MIN, consoleEl.getBoundingClientRect().width - MIN_INSPECTOR);
+      const show = () => {
+        if (wanted == null) { consoleEl.style.removeProperty("--list-w"); return; }
+        const px = Math.round(Math.min(max(), Math.max(MIN, wanted)));
+        consoleEl.style.setProperty("--list-w", `${px}px`);
+        handle.setAttribute("aria-valuenow", String(px));
+      };
+      const set = (w, save = true) => {
+        wanted = Math.round(Math.min(max(), Math.max(MIN, w)));
+        show();
+        if (save) try { localStorage.setItem(KEY, String(wanted)); } catch {}
+      };
+      const width = () => list.getBoundingClientRect().width;
+      handle.setAttribute("aria-valuemin", String(MIN));
+      show();
+
+      handle.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        handle.setPointerCapture(e.pointerId);
+        const startX = e.clientX, startW = width();
+        document.body.classList.add("resizing-cols");
+        const move = (ev) => set(startW + ev.clientX - startX, false);
+        const up = () => {
+          handle.removeEventListener("pointermove", move);
+          handle.removeEventListener("pointerup", up);
+          handle.removeEventListener("pointercancel", up);
+          document.body.classList.remove("resizing-cols");
+          set(width());
+        };
+        handle.addEventListener("pointermove", move);
+        handle.addEventListener("pointerup", up);
+        handle.addEventListener("pointercancel", up);
+      });
+      const reset = () => {
+        wanted = null;
+        show();
+        handle.removeAttribute("aria-valuenow");
+        try { localStorage.removeItem(KEY); } catch {}
+      };
+      handle.addEventListener("dblclick", reset);
+      handle.addEventListener("keydown", (e) => {
+        const step = e.shiftKey ? 64 : 16;
+        if (e.key === "ArrowLeft") set(width() - step);
+        else if (e.key === "ArrowRight") set(width() + step);
+        else if (e.key === "Home") reset();
+        else return;
+        e.preventDefault();
+      });
+      lifetime.listen(window, "resize", show);
+    })();
+    // Las vistas compartidas y las piezas que viven en el marcado de Consola.
+    const main = $("main", root);
+    settingsView = createSettingsView(main);
+    skillsView = createSkillsView(main);
+    knowledgeView = createKnowledgeView(main);
+    slackPanel = createSlackPanel();
+    $("#slack-pick").addEventListener("click", () => slackPick.open()); // el elegidor de mensajes es compartido
+    onboarding = createOnboarding();
+    fillIcons(root);
+    const meta = state.meta;
+    // Textos del pack: el filtro de cards y el ejemplo de la ayuda.
+    $('.seg-btn[data-origin="card"] .label').textContent = meta.card_prefix || "Cards";
+    document.querySelectorAll(".card-example").forEach((el) => (el.textContent = meta.card_example || "CASO-1234"));
+    $("#version").textContent = meta.version ? `v${meta.version}` : "";
+    renderHealth(store.state.health);
+    void recheckHealth();
+    renderSessions();
+    const id = sessionFromHash() ?? state.sessions[0]?.id ?? null;
+    if (id != null && currentView() === "sessions" && sessionFromHash() == null && !isMobile()) {
+      router.replace({ session: id });
+    }
+    showView(currentView());
+    await openSession(id);
+    if (currentView() === "settings") settingsView.show();
+    skillsView.init(); // el aviso en el ícono de Skills si una skill del repo no está bien instalada
+    if (currentView() === "skills") skillsView.show();
+    if (currentView() === "knowledge") knowledgeView.show();
+    remoteView.refresh();
+  },
+  unmount() {
+    if (cardModal?.open) cardModal.close();
+    resetSessionState();
+  },
+  onEvent: handleStreamEvent,
+  onStatus: streamStatus,
 });
-
-// --- ancho de la lista: el borde con el inspector se arrastra (o ←/→ con el foco), doble clic vuelve al de siempre ---
-(() => {
-  const KEY = "casebook-list-w", MIN = 360, MIN_INSPECTOR = 420;
-  const handle = $("#list-resize"), consoleEl = $("#sessions-view"), list = $(".list-col");
-  if (!handle || !consoleEl || !list) return;
-  let wanted = null; // el ancho que eligió; si la ventana se achica se ajusta, pero vuelve a este al agrandarla
-  try { wanted = Number(localStorage.getItem(KEY)) || null; } catch {}
-  const max = () => Math.max(MIN, consoleEl.getBoundingClientRect().width - MIN_INSPECTOR);
-  const show = () => {
-    if (wanted == null) { consoleEl.style.removeProperty("--list-w"); return; }
-    const px = Math.round(Math.min(max(), Math.max(MIN, wanted)));
-    consoleEl.style.setProperty("--list-w", `${px}px`);
-    handle.setAttribute("aria-valuenow", String(px));
-  };
-  const set = (w, save = true) => {
-    wanted = Math.round(Math.min(max(), Math.max(MIN, w)));
-    show();
-    if (save) try { localStorage.setItem(KEY, String(wanted)); } catch {}
-  };
-  const width = () => list.getBoundingClientRect().width;
-  handle.setAttribute("aria-valuemin", String(MIN));
-  show();
-
-  handle.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    handle.setPointerCapture(e.pointerId);
-    const startX = e.clientX, startW = width();
-    document.body.classList.add("resizing-cols");
-    const move = (ev) => set(startW + ev.clientX - startX, false);
-    const up = () => {
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-      handle.removeEventListener("pointercancel", up);
-      document.body.classList.remove("resizing-cols");
-      set(width());
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
-    handle.addEventListener("pointercancel", up);
-  });
-  const reset = () => {
-    wanted = null;
-    show();
-    handle.removeAttribute("aria-valuenow");
-    try { localStorage.removeItem(KEY); } catch {}
-  };
-  handle.addEventListener("dblclick", reset);
-  handle.addEventListener("keydown", (e) => {
-    const step = e.shiftKey ? 64 : 16;
-    if (e.key === "ArrowLeft") set(width() - step);
-    else if (e.key === "ArrowRight") set(width() + step);
-    else if (e.key === "Home") reset();
-    else return;
-    e.preventDefault();
-  });
-  window.addEventListener("resize", show);
-})();
-
-(async function main() {
-  fillIcons();
-  await pwa.waitForServer(); // desde afuera, si casebook está apagado: lo dice y espera a que vuelva
-  // Se fija el cursor antes de cargar, así no se pierde nada entre la carga y la conexión SSE.
-  // meta y health pueden faltar si el servidor es de una versión anterior (el estático se lee del disco).
-  const optional = (url, fallback) => fetch(url).then((r) => (r.ok ? r.json() : fallback), () => fallback);
-  const [{ latest_event_id }, meta, lastHealth] = await Promise.all([
-    fetch("/api/state").then((r) => r.json()),
-    optional("/api/meta", state.meta),
-    optional("/api/health", null),
-  ]);
-  state.meta = meta;
-  // Textos del pack: el filtro de cards y el ejemplo de la ayuda.
-  $('.seg-btn[data-origin="card"] .label').textContent = meta.card_prefix || "Cards";
-  document.querySelectorAll(".card-example").forEach((el) => (el.textContent = meta.card_example || "CASO-1234"));
-  $("#version").textContent = meta.version ? `v${meta.version}` : "";
-  renderHealth(lastHealth);
-  void recheckHealth();
-  await loadSessions();
-  const id = sessionFromHash() ?? state.sessions[0]?.id ?? null;
-  if (id != null && currentView() === "sessions" && sessionFromHash() == null && !isMobile()) {
-    history.replaceState(null, "", `#/sessions/${id}`);
-  }
-  showView(currentView());
-  await openSession(id);
-  if (currentView() === "settings") settingsView.show();
-  skillsView.init(); // el aviso en el ícono de Skills si una skill del repo no está bien instalada
-  if (currentView() === "skills") skillsView.show();
-  if (currentView() === "knowledge") knowledgeView.show();
-  connect(latest_event_id);
-  remoteView.refresh();
-})();

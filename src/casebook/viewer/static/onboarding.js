@@ -1,8 +1,10 @@
 // Guía de primeros pasos: un recorrido con foco sobre el visor real, en modo demo. Mientras dura, las sesiones y
 // Slack se reemplazan por un caso de ejemplo que se reproduce en vivo (nada se consulta ni se guarda) y al terminar
-// todo vuelve como estaba. Usa lo que define app.js (state, applyEvent, openSession, …) y GSAP de static/vendor.
+// todo vuelve como estaba. Usa lo que define app.js (state, applyEvent, openSession, …), el transporte de core/api.js
+// y GSAP de static/vendor.
 
-const onboarding = (() => {
+let onboarding = null;
+function createOnboarding() {
   const KEY = "casebook-onboarding-v1";
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const D = (s) => (reduced ? 0 : s);
@@ -75,6 +77,7 @@ const onboarding = (() => {
     if (type === "slack") s.slack = 1;
     state.sessions = [...demo.sessions];
     applyEvent(ev, true);
+    store.flush(); // la guía anima la fila recién llegada: tiene que estar dibujada ya
     renderSessions();
     const el = queryId ? document.querySelector(`#timeline [data-key="${queryId}"]`) : $("#timeline").firstElementChild;
     if (el && state.current === sessionId && /^(query\.started|query\.rejected|note|draft|slack)$/.test(type)) {
@@ -242,12 +245,12 @@ const onboarding = (() => {
 
   // --- servidor de mentira --------------------------------------------------------------------------------
 
-  const realFetch = window.fetch.bind(window);
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const blocked = (what) => json({ detail: `Estás en la demo de la guía: ${what}. Termina la guía para hacerlo de verdad.` }, 409);
 
-  window.fetch = (input, init = {}) => {
-    if (!demo.active) return realFetch(input, init);
+  // El transporte de api.js mientras dura la demo (enterDemo lo enciende, exitDemo lo apaga). Lo que no es del caso
+  // de ejemplo (meta, skills, conocimiento…) va al servidor de verdad, solo lectura.
+  const demoTransport = (input, init = {}) => {
     const url = new URL(typeof input === "string" ? input : input.url, location.href);
     const method = (init.method || "GET").toUpperCase();
     const path = url.pathname;
@@ -266,11 +269,11 @@ const onboarding = (() => {
     }
     if (path.startsWith("/api/queries/")) return Promise.resolve(json({}));
     if (path === "/api/settings" && method !== "GET") return Promise.resolve(blocked("los ajustes no se guardan"));
-    return realFetch(input, init);
+    return api.http(input, init);
   };
 
   // Descargar el .md de una sesión de ejemplo llevaría a un 404 del servidor real.
-  document.addEventListener("click", (e) => {
+  lifetime.listen(document, "click", (e) => {
     if (demo.active && e.target.closest?.('a[href^="/api/"]')) e.preventDefault();
   }, true);
 
@@ -278,6 +281,7 @@ const onboarding = (() => {
 
   async function enterDemo() {
     demo.restore = { hash: location.hash, filter: state.sessionFilter, search: $("#search").value };
+    api.useTransport(demoTransport);
     Object.assign(demo, { active: true, sessions: [], events: new Map(), nextId: 1, runs: new Map(), chain: Promise.resolve(), approval: null });
     demo.slack = { enabled: true, listening: true, analyzing: false, queued: 0, today: 0, max_per_day: 20,
       backup_poll_minutes: 15, recent: [], manual: null, last_error: null, listener_error: null, last_poll: Date.now() / 1000 };
@@ -307,6 +311,7 @@ const onboarding = (() => {
     if (!demo.active) return;
     if (cardModal.open) cardModal.close();
     demo.active = false;
+    api.useTransport(null);
     const { hash, filter, search } = demo.restore;
     state.sessionFilter = filter;
     state.current = null;
@@ -328,7 +333,7 @@ const onboarding = (() => {
   async function showSession(id) {
     if (currentView() !== "sessions" || sessionFromHash() !== id) location.hash = `#/sessions/${id}`;
     const last = demo.events.get(id)?.at(-1)?.id || 0;
-    await waitFor(() => state.current === id && state.lastEventId >= last && $("#session-head .head-stats"));
+    await waitFor(() => state.current === id && state.session.lastEventId >= last && $("#session-head .head-stats"));
   }
 
   async function goView(hash, ready) {
@@ -602,6 +607,7 @@ const onboarding = (() => {
         <div class="tour-foot"><button class="ghost tour-back">Anterior</button><button class="primary tour-next"></button></div>
       </section>`;
     document.body.append(root);
+    lifetime.onEnd(() => root.remove());
     const veil = $(".tour-veil", root);
     const ring = $(".tour-ring", root);
     const pop = $(".tour-pop", root);
@@ -770,7 +776,7 @@ const onboarding = (() => {
     backBtn.addEventListener("click", () => go(index - 1));
     $(".tour-x", root).addEventListener("click", () => close(false));
     $(".tour-quit", root).addEventListener("click", () => close(false));
-    document.addEventListener("keydown", (e) => {
+    lifetime.listen(document, "keydown", (e) => {
       if (root.hidden || document.querySelector("dialog[open]")) return;
       if (e.key === "Escape") close(false);
       const typing = e.target.closest?.("input, textarea, select, [contenteditable]");
@@ -806,4 +812,4 @@ const onboarding = (() => {
       return demo.active;
     },
   };
-})();
+}

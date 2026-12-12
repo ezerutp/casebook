@@ -1,5 +1,5 @@
 // Ajustes: formulario sobre config.toml (GET/PUT /api/settings), estado de credenciales y tema del navegador.
-// Usa lo que define app.js: $, ICONS, action, esc, relTime, recheckHealth, health, applyTheme, storedTheme.
+// Usa lo que define app.js: $, ICONS, action, esc, relTime, recheckHealth, health; el modo lo guarda core/prefs.js.
 
 const FIELDS = {
   "loop.enabled": { label: "Activar Loop en nuevas investigaciones", help: "Las sesiones existentes conservan su propio toggle. Las revisiones adicionales consumen tokens." },
@@ -52,7 +52,34 @@ const SECTIONS = [
   { id: "guia", title: "Primeros pasos", desc: "Un recorrido por el visor con un caso de ejemplo." },
 ];
 
-const settingsView = (() => {
+// El marcado de la vista: la plantilla le da un slot (casebook: vistas compartidas) y createSettingsView(slot) lo arma.
+const SETTINGS_MARKUP = `<div id="settings-view" class="settings-view" hidden>
+  <nav class="settings-nav" aria-label="Secciones de ajustes">
+    <h2>Ajustes</h2>
+    <div class="settings-links"></div>
+    <p class="settings-path"></p>
+  </nav>
+  <div class="settings-col">
+    <p class="settings-error" hidden></p>
+    <div class="settings-sections"></div>
+    <div class="savebar" hidden>
+      <span class="dot"></span>
+      <strong class="save-count"></strong>
+      <span class="save-note">Se escriben en config.toml y el servidor los toma en la próxima consulta.</span>
+      <span class="spacer"></span>
+      <button class="ghost save-diff" aria-expanded="false">Ver cambios</button>
+      <button class="save-discard">Descartar</button>
+      <button class="primary save-apply">Guardar</button>
+      <ul class="save-list" hidden></ul>
+      <p class="save-error" hidden></p>
+    </div>
+  </div>
+</div>
+`;
+
+let settingsView = null;
+function createSettingsView(slot) {
+  slot.insertAdjacentHTML("beforeend", SETTINGS_MARKUP); // la vista arma su marcado en el slot de la plantilla
   let data = null; // la respuesta de /api/settings
   let draft = {}; // clave -> valor editado (solo lo que difiere del archivo)
   let rendered = false;
@@ -63,11 +90,11 @@ const settingsView = (() => {
   const same = (a, b) => (a ?? null) === (b ?? null);
 
   async function load() {
-    const r = await fetch("/api/settings");
+    const r = await api.fetch("/api/settings");
     data = await r.json();
     // Credenciales lista los sistemas de /api/meta; si se entró directo a Ajustes puede no haber llegado todavía.
     if (!state.meta.systems?.length) {
-      const m = await fetch("/api/meta").then((res) => (res.ok ? res.json() : null), () => null);
+      const m = await api.fetch("/api/meta").then((res) => (res.ok ? res.json() : null), () => null);
       if (m) state.meta = m;
     }
     draft = {};
@@ -78,7 +105,7 @@ const settingsView = (() => {
   // otra parte (otra pestaña o a mano; el toggle de Slack avisa con onExternalChange). Los links del índice no
   // recargan.
   let inView = false;
-  window.addEventListener("hashchange", () => {
+  lifetime.listen(window, "hashchange", () => {
     if (!location.hash.startsWith("#/settings")) inView = false;
   });
 
@@ -173,7 +200,7 @@ const settingsView = (() => {
   async function fillGuide(panel) {
     let g;
     try {
-      const r = await fetch("/api/remote/guide");
+      const r = await api.fetch("/api/remote/guide");
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       g = await r.json();
     } catch (e) {
@@ -361,7 +388,7 @@ const settingsView = (() => {
     const btn = e.currentTarget;
     btn.disabled = true;
     try {
-      const r = await fetch("/api/settings", {
+      const r = await api.fetch("/api/settings", {
         method: "PUT",
         headers: { "x-casebook-viewer": "1", "content-type": "application/json" },
         body: JSON.stringify({ values: draft }),
@@ -465,7 +492,7 @@ const settingsView = (() => {
       <details class="sources-add"><summary>Agregar una fuente</summary><form class="sources-form"></form></details>`;
     let payload;
     try {
-      payload = await fetch("/api/sources").then((r) => r.json());
+      payload = await api.fetch("/api/sources").then((r) => r.json());
     } catch {
       el.textContent = "No pude leer las fuentes.";
       return;
@@ -509,7 +536,7 @@ const settingsView = (() => {
         del.className = "ghost";
         del.textContent = s.origin === "config" ? "Quitar" : "Volver al pack";
         del.addEventListener("click", async () => {
-          const r = await fetch(`/api/sources/${encodeURIComponent(s.id)}`, { method: "DELETE", headers: { "x-casebook-viewer": "1" } });
+          const r = await api.fetch(`/api/sources/${encodeURIComponent(s.id)}`, { method: "DELETE", headers: { "x-casebook-viewer": "1" } });
           if (r.ok) {
             say(`${s.id}: ${(await r.json()).result}.`);
             sourcesSection(el);
@@ -594,7 +621,7 @@ const settingsView = (() => {
     });
   }
 
-  // En el celular cada fila es una tarjeta y cada celda muestra el nombre de su columna (data-col, ver styles.css).
+  // En el celular cada fila es una tarjeta y cada celda muestra el nombre de su columna (data-col, ver templates/consola/layout.css).
   function labelColumns(table) {
     const names = [...table.querySelectorAll("thead th")].map((th) => th.textContent);
     table.querySelectorAll("tbody tr").forEach((tr) => [...tr.cells].forEach((td, i) => (td.dataset.col = names[i] || "")));
@@ -643,25 +670,80 @@ const settingsView = (() => {
 
   // --- apariencia ---------------------------------------------------------------------------------------
 
+  // La plantilla: se guarda en config.toml (la misma en este visor, la app del celular y los demás dispositivos) y
+  // se monta al instante, aquí y en los otros visores abiertos (core/templates.js).
+  function templatePicker(el) {
+    const row = document.createElement("div");
+    row.className = "field template-field";
+    row.innerHTML = `<div class="field-label"><div class="field-name">Plantilla</div><p class="field-help">Cómo se dispone el visor. Se guarda en config.toml: es la misma en este visor, en la app del celular y en los demás dispositivos.</p></div>
+      <div class="field-control"><div class="template-cards" role="radiogroup" aria-label="Plantilla" data-cap="template-picker"></div><p class="template-note" aria-live="polite"></p></div>`;
+    const cards = $(".template-cards", row);
+    const note = $(".template-note", row);
+    let data = null;
+
+    function paint(error = "") {
+      const t = casebook.templates;
+      cards.replaceChildren(...data.templates.map((tpl) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "template-card";
+        b.dataset.template = tpl.id;
+        b.setAttribute("role", "radio");
+        b.setAttribute("aria-checked", String(tpl.id === t.chosen));
+        b.innerHTML = `<span class="template-preview" aria-hidden="true"></span><span class="template-name"></span><span class="template-desc"></span>`;
+        const preview = $(".template-preview", b);
+        if (tpl.preview) preview.style.backgroundImage = `url("${tpl.preview}")`;
+        else preview.style.background = `linear-gradient(135deg, ${tpl.themeColor.dark} 50%, ${tpl.themeColor.light} 50%)`;
+        $(".template-name", b).textContent = tpl.name;
+        $(".template-desc", b).textContent = tpl.description;
+        b.addEventListener("click", () => choose(tpl.id, b));
+        return b;
+      }));
+      const chosen = data.templates.find((x) => x.id === t.chosen);
+      const lines = [];
+      if (error) lines.push(error);
+      if (data.chosen && !data.templates.some((x) => x.id === data.chosen)) lines.push(`La plantilla «${data.chosen}» ya no está en esta versión: se usa ${data.templates[0]?.name || "Consola"}.`);
+      if (chosen && !chosen.mobile) lines.push("En el celular se usa Consola.");
+      if (t.asked) lines.push(`Esta pestaña usa ?template=${t.asked}: el cambio se ve en los demás visores.`);
+      note.textContent = lines.join(" ");
+      note.classList.toggle("bad", !!error);
+    }
+
+    async function choose(id, button) {
+      if (id === casebook.templates.chosen) return;
+      cards.querySelectorAll("button").forEach((b) => (b.disabled = true));
+      const r = await api.action("/api/settings", { values: { "viewer.template": id } }, "PUT");
+      if (!r.ok) {
+        paint(await errorText(r));
+        return;
+      }
+      data.chosen = id;
+      paint();
+      await casebook.templates.chosenChanged(id); // puede desmontar esta misma vista: va último
+    }
+
+    api.fetch("/api/templates").then((r) => r.json()).then((fresh) => {
+      data = fresh;
+      paint();
+    }, () => (note.textContent = "No pude leer las plantillas."));
+    el.append(row);
+  }
+
   function appearance(el) {
+    templatePicker(el);
     const row = document.createElement("div");
     row.className = "field";
     row.innerHTML = `<div class="field-label"><div class="field-name">Tema</div><p class="field-help">Por defecto, oscuro. “Sistema” sigue al modo claro u oscuro del sistema operativo.</p></div>
       <div class="field-control"><div class="segmented" role="group" aria-label="Tema"></div></div>`;
     const seg = $(".segmented", row);
     const options = [["system", "Sistema"], ["light", "Claro"], ["dark", "Oscuro"]];
-    const paint = () => seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.theme === storedTheme())));
+    const paint = () => seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.theme === prefs.theme())));
     options.forEach(([value, label]) => {
       const b = document.createElement("button");
       b.dataset.theme = value;
       b.textContent = label;
       b.addEventListener("click", () => {
-        try {
-          localStorage.setItem(THEME_KEY, value);
-        } catch {
-          // sin almacenamiento: el tema vale solo hasta recargar
-        }
-        applyTheme(value);
+        prefs.setTheme(value);
         paint();
       });
       seg.append(b);
@@ -694,7 +776,7 @@ const settingsView = (() => {
     const help = $(".field-help", row);
     const ctl = $(".push-control", row);
     ctl.replaceChildren();
-    const info = await fetch("/api/push").then((r) => (r.ok ? r.json() : null), () => null);
+    const info = await api.fetch("/api/push").then((r) => (r.ok ? r.json() : null), () => null);
     const devices = info ? (info.devices === 1 ? "1 dispositivo recibe avisos" : `${info.devices} dispositivos reciben avisos`) : "";
     const base = "Te avisa cuando una consulta espera tu aprobación y cuando termina una investigación, mientras el remoto está encendido. El aviso lleva solo el nombre de la sesión.";
     if (!pushSupported() || !(await navigator.serviceWorker.getRegistration())) {
@@ -702,7 +784,7 @@ const settingsView = (() => {
       return;
     }
     const sub = await currentSubscription();
-    const known = sub && info ? (await fetch(`/api/push?endpoint=${encodeURIComponent(sub.endpoint)}`).then((r) => r.json())).subscribed : false;
+    const known = sub && info ? (await api.fetch(`/api/push?endpoint=${encodeURIComponent(sub.endpoint)}`).then((r) => r.json())).subscribed : false;
     const denied = Notification.permission === "denied";
     help.textContent = `${base} ${note || (denied ? "El navegador tiene los avisos bloqueados para este sitio: permítelos en sus ajustes." : devices ? devices + "." : "")}`;
     const button = (label, cls, fn) => {
@@ -773,4 +855,4 @@ const settingsView = (() => {
     onHealth: () => rendered && paintCredentials(),
     onExternalChange,
   };
-})();
+}

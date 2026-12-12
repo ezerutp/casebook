@@ -1,0 +1,11 @@
+{
+  "id": "consola",
+  "name": "C · Consola",
+  "description": "Denso, maestro-detalle: pestañas de casos, ⌘K, la tabla de consultas con su inspector y la barra de estado.",
+  "engine": 1,
+  "modes": ["dark", "light"],
+  "mobile": true,
+  "css": ["palettes.css", "layout.css"],
+  "js": ["template.js"],
+  "themeColor": { "dark": "#0a0a0b", "light": "#f6f6f7" }
+}

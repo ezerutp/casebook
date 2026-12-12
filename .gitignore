@@ -4,3 +4,4 @@ __pycache__/
 .pytest_cache/
 # Archivos de diseño: quedan locales, no se publican
 *.figcraft
+tests/screenshots/*.actual.png
