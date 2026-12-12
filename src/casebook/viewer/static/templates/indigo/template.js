@@ -590,7 +590,7 @@
       if (pending.length) counts.push(`${pending.filter((p) => !p.done).length} pendientes`);
       counts.push(`${s.sources.size} ${s.sources.size === 1 ? "fuente" : "fuentes"}`);
       $(".ix-ma-count", m).textContent = counts.join(" · ");
-      const shown = conc ? conc.text.replace(/\n*(#+\s*)?\**pendientes\**[\s\S]*$/i, "").trim() || conc.text : draft.text;
+      const shown = conc ? conc.text.replace(/\n*(#+\s*)?\**pendientes\**[\s\S]*$/i, "").trim() || conc.text : draft?.text || "";
       $(".ix-ma-text", m).textContent = shown;
     }
   }
@@ -912,11 +912,7 @@
       root.querySelectorAll(".ix-seg button").forEach((b) => b.addEventListener("click", () => setFilter(b.dataset.filter)));
       $(".ix-card-filter", root).textContent = S().meta.card_prefix || "Cards";
       $("#ix-version").textContent = S().meta.version ? `v${S().meta.version}` : "";
-      $("#ix-guide").addEventListener("click", () => {
-        // La guía recorre Consola (fase 6: la de cada plantilla). Esta pestaña pasa a Consola y la arranca.
-        try { sessionStorage.setItem("casebook-guide-start", "1"); } catch {}
-        location.href = "/?template=consola#/sessions";
-      });
+      $("#ix-guide").addEventListener("click", () => onboarding?.start());
 
       // Respuesta del caso
       root.querySelectorAll(".ix-tabs [role=tab]").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
@@ -982,6 +978,103 @@
       if (currentView() === "skills") skillsView.show();
       if (currentView() === "knowledge") knowledgeView.show();
       void refreshRemote();
+      onboarding = createOnboarding(); // la guía: sus pasos son los de esta plantilla
+    },
+    // La guía de A: sus propios pasos (onboarding.js arma la entrada y el cierre y le presta los guiones de la demo).
+    tour(guide) {
+      const queries = guide.queries;
+      const opened = () => document.querySelector(".ix-timeline > .query:not(.folded)");
+      return [
+        {
+          id: "casos",
+          kicker: "Casos",
+          title: "El caso primero",
+          text: "A la izquierda, los casos por día con su card y su estado. El buscador abre ⌘K y los filtros dejan solo los de "
+            + "Slack, los de cards, los que tienen errores o los de esta semana.",
+          target: () => document.querySelector(".ix-case-item[aria-current='page']") || document.querySelector(".ix-case-item"),
+          place: "right",
+          async enter() {
+            await guide.showCase();
+          },
+        },
+        {
+          id: "progreso",
+          kicker: "El caso",
+          title: "Investigando → Conclusión → Borrador → Revisión",
+          text: "Arriba, por dónde va la investigación. Debajo, la línea de tiempo: cada consulta en una línea con su hora y el "
+            + "color del servicio, y las viejas se pliegan solas.",
+          target: () => document.querySelector(".ix-progress"),
+          place: "bottom",
+          async enter() {
+            await guide.showCase();
+          },
+        },
+        {
+          id: "consulta",
+          kicker: "Consultas",
+          title: "Cada consulta con su resultado",
+          text: "Claude busca en OpenSearch y la consulta queda con su propósito, sus filas y su costo. Para repetirla, editarla o "
+            + "fijarla, ábrela y usa los botones de la tarjeta.",
+          target: opened,
+          place: "bottom",
+          async enter() {
+            await guide.showCase();
+            guide.play("opensearch");
+            await guide.done("opensearch");
+            focusCard(queries.os);
+          },
+        },
+        {
+          id: "aprobacion",
+          kicker: "Aprobación",
+          title: "Lo caro te pide permiso",
+          text: "Esta consulta a CloudWatch pasa el tope de gasto y espera tu decisión: léela y elige. Si no contestas, se rechaza "
+            + "sola al vencer el plazo.",
+          hint: "Pruébalo: pulsa «Aprobar y correr».",
+          next: "Aprobar por mí",
+          target: () => document.querySelector(".ix-timeline > .query.selected .approval:not([hidden])"),
+          place: "bottom",
+          async enter() {
+            await guide.showCase();
+            await guide.done("opensearch");
+            guide.play("cloudwatch");
+            focusCard(queries.cw);
+            await guide.waitFor(() => document.querySelector(".approval:not([hidden])"));
+          },
+          async beforeNext() {
+            await guide.approve();
+          },
+        },
+        {
+          id: "respuesta",
+          kicker: "Respuesta",
+          title: "La respuesta del caso, siempre a la vista",
+          text: "A la derecha quedan la conclusión, los pendientes, las fuentes y el borrador para la card. Los botones lo copian "
+            + "para Jira o Slack; nunca se publica solo.",
+          target: () => document.querySelector(".ix-answer"),
+          place: "left",
+          async enter() {
+            await guide.showCase();
+            await guide.done("cloudwatch");
+            guide.play("note");
+            await guide.done("note");
+            guide.play("draft");
+            await guide.done("draft");
+          },
+        },
+        {
+          id: "estado",
+          kicker: "El sistema",
+          title: "Slack, conexiones y remoto",
+          text: "Los íconos del rail, cada uno con su punto de estado. Conexiones muestra qué falla y se puede revisar de nuevo "
+            + "desde ahí; Remoto enciende el visor por Tailscale.",
+          target: () => document.querySelector("#ix-conn-pop:not([hidden]) .ix-panel"),
+          place: "right",
+          async enter() {
+            railPop($("#ix-conn-pop"), $("#ix-conns"));
+          },
+        },
+      ];
     },
     unmount() {
       if (ui.modal?.open) ui.modal.close();

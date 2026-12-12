@@ -957,11 +957,7 @@
       // Lista de sesiones
       root.querySelectorAll(".ed-seg button").forEach((b) => b.addEventListener("click", () => setFilter(b.dataset.filter)));
       $("#ed-version").textContent = S().meta.version ? `v${S().meta.version}` : "";
-      $("#ed-guide").addEventListener("click", () => {
-        // La guía recorre Consola (fase 6: la de cada plantilla). Esta pestaña pasa a Consola y la arranca.
-        try { sessionStorage.setItem("casebook-guide-start", "1"); } catch {}
-        location.href = "/?template=consola#/sessions";
-      });
+      $("#ed-guide").addEventListener("click", () => onboarding?.start());
 
       // Slack, conexiones y remoto
       slackPanel = createSlackPanel({ slot: $("#ed-slack-pop", root), onState: renderSlack });
@@ -1009,6 +1005,131 @@
       if (currentView() === "skills") skillsView.show();
       if (currentView() === "knowledge") knowledgeView.show();
       void refreshRemote();
+      onboarding = createOnboarding(); // la guía: sus pasos son los de esta plantilla
+    },
+    // La guía de B: sus propios pasos (onboarding.js arma la entrada y el cierre y le presta los guiones de la demo).
+    tour(guide) {
+      const queries = guide.queries;
+      const entry = () => document.querySelector('#ed-log > .card[data-open]') || document.querySelector("#ed-log");
+      return [
+        {
+          id: "sesiones",
+          kicker: "Sesiones",
+          title: "Las sesiones, agrupadas por día",
+          text: "Cada caso con su card, su título en serif y su estado. Los filtros separan cards, Slack y errores; el reloj deja "
+            + "solo la semana, y ⌘K busca en todas a la vez.",
+          target: () => document.querySelector(".ed-list .ed-case[aria-current='page']") || document.querySelector(".ed-list .ed-case"),
+          place: "right",
+          async enter() {
+            await guide.showCase();
+          },
+        },
+        {
+          id: "informe",
+          kicker: "El caso",
+          title: "La sesión se lee como un informe",
+          text: "Arriba, de qué card es y cuándo se abrió; enseguida la conclusión, con lo que se consultó y lo que costó, antes "
+            + "que la evidencia que la sostiene.",
+          target: () => document.querySelector(".ed-verdict"),
+          place: "bottom",
+          async enter() {
+            await guide.showCase();
+          },
+        },
+        {
+          id: "bitacora",
+          kicker: "Bitácora",
+          title: "Una línea por evento",
+          text: "Toda la investigación en orden: consultas, notas y conexiones. Al hacer clic en una se abre en su lugar, con su "
+            + "resultado completo, sin salir del informe.",
+          target: () => document.querySelector("#ed-log"),
+          place: "top",
+          async enter() {
+            await guide.showCase();
+            guide.play("opensearch");
+            await guide.done("opensearch");
+          },
+        },
+        {
+          id: "consulta",
+          kicker: "Consultas",
+          title: "El detalle, sin cambiar de pantalla",
+          text: "La tabla con sus filas y el CSV, la consulta tal como se corrió y sus parámetros. Desde acá se repite, se edita "
+            + "y se fija como evidencia.",
+          target: entry,
+          place: "bottom",
+          async enter() {
+            await guide.showCase();
+            await guide.done("opensearch");
+            focusCard(queries.os);
+          },
+        },
+        {
+          id: "aprobacion",
+          kicker: "Aprobación",
+          title: "Lo caro te pide permiso",
+          text: "Esta consulta a CloudWatch pasa el tope de gasto y espera tu decisión: léela y elige. Si no contestas, se rechaza "
+            + "sola al vencer el plazo.",
+          hint: "Pruébalo: pulsa «Aprobar y correr».",
+          next: "Aprobar por mí",
+          target: () => document.querySelector("#ed-log > .card[data-open] .approval:not([hidden])"),
+          place: "top",
+          async enter() {
+            await guide.showCase();
+            await guide.done("opensearch");
+            guide.play("cloudwatch");
+            focusCard(queries.cw);
+            await guide.waitFor(() => document.querySelector(".approval:not([hidden])"));
+          },
+          async beforeNext() {
+            await guide.approve();
+          },
+        },
+        {
+          id: "conclusion",
+          kicker: "Conclusión",
+          title: "El cierre, listo para copiar",
+          text: "Claude deja el borrador para la card; los botones de arriba lo copian con formato para Jira o Slack. Nunca se "
+            + "publica solo.",
+          target: () => document.querySelector(".ed-verdict"),
+          place: "bottom",
+          async enter() {
+            await guide.showCase();
+            await guide.done("cloudwatch");
+            guide.play("note");
+            guide.play("draft");
+            await guide.done("draft");
+            await guide.waitFor(() => document.querySelector("#ed-see-draft:not([hidden])"));
+          },
+        },
+        {
+          id: "evidencia",
+          kicker: "Evidencia clave",
+          title: "Lo que sostiene la respuesta",
+          text: "Las consultas fijadas quedan arriba, con un adelanto de su tabla: la prueba a mano para volver a ella sin buscar "
+            + "en la bitácora.",
+          target: () => document.querySelector("#ed-evidence-sec:not([hidden])"),
+          place: "bottom",
+          async enter() {
+            await guide.showCase();
+            guide.emit(guide.caseId, "query.pinned", {}, queries.os);
+            guide.emit(guide.caseId, "query.pinned", {}, queries.cw);
+            await guide.waitFor(() => document.querySelector(".ed-ev-card"));
+          },
+        },
+        {
+          id: "estado",
+          kicker: "El sistema",
+          title: "Slack y las conexiones, a mano",
+          text: "Las píldoras de la barra dicen si Slack está vigilando y cómo responden las conexiones; el visor remoto se "
+            + "enciende al lado.",
+          target: () => document.querySelector("#ed-conn-pop:not([hidden]) .ed-panel"),
+          place: "bottom",
+          async enter() {
+            pillPop($("#ed-conn-pop"), $("#ed-conns"));
+          },
+        },
+      ];
     },
     unmount() {
       if (ui.modal?.open) ui.modal.close();

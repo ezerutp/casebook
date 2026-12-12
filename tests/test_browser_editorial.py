@@ -199,14 +199,15 @@ def test_borrador_copiar_y_la_guia(open_page, viewer):
     assert "Revisamos el caso" in text
     assert page.errors == []
 
-    # La guía sigue siendo la de Consola: esta pestaña pasa a Consola y la arranca (con la hora real: la guía anima).
+    # La guía es la de B y arranca en la misma pestaña (el recorrido completo va en test_la_guia_de_b_walk).
     guide = open_page(session_path(viewer), fixed_time=False)
     guide.wait_for_function("casebook.templates.mounted === 'editorial'")
-    with guide.expect_navigation():
-        guide.locator("#ed-guide").click()
-    guide.wait_for_function("typeof casebook !== 'undefined' && casebook.templates.mounted === 'consola'")
+    guide.locator("#ed-guide").click()
     guide.locator(".tour #tour-title").wait_for()
-    assert guide.evaluate("sessionStorage.getItem('casebook-guide-start')") is None
+    assert guide.evaluate("document.querySelector('.tour').dataset.step") == "intro"
+    assert guide.evaluate("casebook.templates.mounted") == "editorial"
+    guide.locator(".tour .tour-x").click()
+    guide.locator(".tour").wait_for(state="hidden")
     assert page.errors == []
 
 
@@ -334,4 +335,38 @@ def test_el_corte_de_escritorio_al_celular_es_el_mismo_montaje(open_page, viewer
     page.wait_for_function("document.querySelector('.ed').dataset.mscreen === 'case'")
     assert page.locator(".ed-side").is_visible() and page.locator(".ed-main").is_visible()
     assert page.evaluate("window.__ed === document.querySelector('.ed')") is True
+    assert page.errors == []
+
+
+def test_la_guia_de_b_walk(open_page, viewer):
+    """La guía de B es la de B: arranca en la pestaña, lleva al caso, a la bitácora y a la consulta, y al salir deja
+    las sesiones de verdad como estaban."""
+    page = open_page("/?template=editorial#/sessions", fixed_time=False)
+    page.wait_for_function("casebook.templates.mounted === 'editorial'")
+    page.locator("#ed-guide").click()
+    page.locator(".tour").wait_for(state="visible")
+    page.locator(".tour #tour-title").wait_for()
+    assert page.evaluate("document.querySelector('.tour').dataset.step") == "intro"
+
+    page.locator(".tour .tour-next").click()
+    page.wait_for_function("document.querySelector('.tour').dataset.step === 'sesiones'")
+    page.wait_for_function("document.querySelector('#ed-list').innerText.includes('CASO-20431')", timeout=15000)
+    assert page.evaluate("api.transport") == "custom"  # la demo es un transporte, no reemplaza fetch
+
+    page.locator(".tour .tour-next").click()
+    page.wait_for_function("document.querySelector('.tour').dataset.step === 'informe'")
+    page.wait_for_function("document.querySelector('.ed-verdict') !== null")
+
+    page.locator(".tour .tour-next").click()
+    page.wait_for_function("document.querySelector('.tour').dataset.step === 'bitacora'")
+    page.wait_for_function("document.querySelectorAll('#ed-log > .card').length > 0", timeout=15000)
+
+    page.locator(".tour .tour-next").click()
+    page.wait_for_function("document.querySelector('.tour').dataset.step === 'consulta'")
+    page.wait_for_function("document.querySelector('#ed-log > .card[data-open]') !== null", timeout=15000)
+
+    page.locator(".tour .tour-x").click()
+    page.locator(".tour").wait_for(state="hidden")
+    page.wait_for_function("document.querySelector('#ed-list').innerText.includes('SUP-1042')", timeout=15000)
+    assert page.evaluate("api.transport") == "http"
     assert page.errors == []

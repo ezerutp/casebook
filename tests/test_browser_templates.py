@@ -255,16 +255,23 @@ def test_indigo_caso_con_linea_de_tiempo_plegada_y_respuesta(open_page, viewer):
     assert page.errors == []
 
 
-def test_indigo_la_guia_abre_en_consola(open_page, viewer):
-    """La guía recorre Consola hasta que cada plantilla tenga la suya: el botón de A pasa la pestaña a Consola y la
-    arranca."""
+def test_indigo_la_guia_es_la_de_indigo(open_page, viewer):
+    """Cada plantilla trae su guía: el botón de A arranca el tour de A en la misma pestaña (su entrada y su cierre son
+    los comunes), sin pasar por Consola."""
     page = open_page("/?template=indigo#/sessions", fixed_time=False)
     mounted(page, "indigo")
-    with page.expect_navigation():
-        page.locator("#ix-guide").click()
-    page.wait_for_function("typeof casebook !== 'undefined' && casebook.templates.mounted === 'consola'")
+    page.locator("#ix-guide").click()
+    page.locator(".tour").wait_for(state="visible")
     page.locator(".tour #tour-title").wait_for()
-    assert page.evaluate("sessionStorage.getItem('casebook-guide-start')") is None
+    assert page.evaluate("document.querySelector('.tour').dataset.step") == "intro"
+    assert page.evaluate("casebook.templates.mounted") == "indigo"
+    page.locator(".tour .tour-next").click()
+    page.wait_for_function("document.querySelector('.tour').dataset.step === 'casos'")
+    assert "El caso primero" in page.locator(".tour #tour-title").inner_text()
+    page.locator(".tour .tour-x").click()
+    page.locator(".tour").wait_for(state="hidden")
+    page.wait_for_function("document.querySelector('.ix-case-item') !== null", timeout=15000)
+    assert page.evaluate("api.transport") == "http"
     assert page.errors == []
 
 
