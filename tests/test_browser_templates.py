@@ -380,6 +380,38 @@ def test_indigo_una_tabla_ancha_scrollea_adentro_de_la_tarjeta(open_page, viewer
     assert page.errors == []
 
 
+def test_indigo_las_columnas_se_arrastran(open_page, viewer):
+    """Los bordes entre la lista de casos y el caso, y entre el caso y la respuesta, se arrastran como en Consola:
+    cambian el ancho, se recuerdan y el doble clic vuelve al de siempre."""
+    page = open_page(f"/?template=indigo#/sessions/{viewer.ids['current']}")
+    mounted(page, "indigo")
+    cases = page.locator(".ix-cases")
+    answer = page.locator(".ix-answer")
+    w0, a0 = cases.bounding_box()["width"], answer.bounding_box()["width"]
+
+    box = page.locator("#ix-resize-cases").bounding_box()
+    page.mouse.move(box["x"] + 4, box["y"] + 300)
+    page.mouse.down()
+    page.mouse.move(box["x"] + 64, box["y"] + 300, steps=4)
+    page.mouse.up()
+    assert cases.bounding_box()["width"] > w0 + 40
+    assert json.loads(page.evaluate("localStorage.getItem('casebook-indigo-cols')"))["cases"] > w0 + 40
+
+    box = page.locator("#ix-resize-answer").bounding_box()
+    page.mouse.move(box["x"] + 4, box["y"] + 300)
+    page.mouse.down()
+    page.mouse.move(box["x"] - 56, box["y"] + 300, steps=4)
+    page.mouse.up()
+    assert answer.bounding_box()["width"] > a0 + 40
+
+    page.locator("#ix-resize-cases").dblclick()
+    assert abs(cases.bounding_box()["width"] - w0) < 2
+    page.locator("#ix-resize-answer").dblclick()
+    assert abs(answer.bounding_box()["width"] - a0) < 2
+    assert page.evaluate("localStorage.getItem('casebook-indigo-cols')") is None
+    assert page.errors == []
+
+
 def test_indigo_en_el_celular_casos_caso_consulta_y_loop(open_page, viewer):
     """A tiene versión mobile: Casos → Caso → Consulta salen de la dirección (el «atrás» vuelve un paso) y el loop de
     revisión se ve y se cambia en el caso."""
