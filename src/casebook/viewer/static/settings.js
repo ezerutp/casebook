@@ -457,7 +457,7 @@ const settingsView = (() => {
   // --- fuentes -------------------------------------------------------------------------------------------
   // La lista sale de /api/sources y el formulario de «Agregar» se arma con los campos que declara cada proveedor.
 
-  const AUTH = { browser: "login en Chrome", window: "login en ventana aparte", secret: "usuario/clave en el keyring", external: "externa", none: "sin sesión", missing: "falta el proveedor" };
+  const AUTH = { browser: "login en Chrome", secret: "usuario/clave en el keyring", external: "externa", none: "sin sesión", missing: "falta el proveedor" };
 
   async function sourcesSection(el) {
     el.innerHTML = `<p class="sources-pack muted"></p><div class="table-wrap ro-table"><table><thead><tr><th>Id</th><th>Fuente</th><th>Proveedor</th><th>Sesión</th><th>Origen</th><th></th></tr></thead><tbody></tbody></table></div>

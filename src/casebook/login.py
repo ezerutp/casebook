@@ -32,10 +32,6 @@ class Validation:
 def validate_os(cfg: Config, env: str, cookie: str) -> Validation:
     target = cfg.opensearch[env]
     missing = [name for name in OS_EXPECTED_COOKIES if name not in credentials.parse_cookie(cookie)]
-    if credentials.needs_refresh(cookie):
-        # Probarla haría que el servidor la renueve con su REFRESH-TOKEN, y la copia de quien la entregó quedaría
-        # revocada. Una sesión recién iniciada nunca está por vencer: se espera a que el login termine.
-        return Validation(False, "esa sesión ya venció o está por vencer; inicia sesión de nuevo en la ventana")
     try:
         with httpx.Client(timeout=15) as client:
             resp = client.get(
@@ -46,7 +42,7 @@ def validate_os(cfg: Config, env: str, cookie: str) -> Validation:
     except httpx.HTTPError as exc:
         return Validation(False, f"no pude probarla: el túnel no respondió ({exc})", retry=False)
     if resp.status_code == 200:
-        return Validation(True, "Dashboards la acepta", cookie=credentials.merge_cookie(cookie, credentials.response_cookies(resp)))
+        return Validation(True, "Dashboards la acepta", cookie=credentials.merge_cookie(cookie, dict(resp.cookies)))
     hint = f" Faltan: {', '.join(missing)}." if missing else ""
     return Validation(
         False,
@@ -126,14 +122,11 @@ def login_browser(cfg: Config, system: System, timeout_s: int = 300, mode: str =
 
     if not _current_session(system, check, replace):
         return 0
-    if not systems.extension_login(system):
-        mode = "window"  # su sesión no se comparte con tu Chrome: siempre una ventana aparte
     if mode == "extension" or (mode == "auto" and native_host.connected()):
         return _login_with_extension(system, url, timeout_s, cancel)
     from .browser_login import BrowserLoginError, capture_session
 
-    print("Se abrirá Chrome con un perfil solo de casebook, aparte de tu perfil habitual: la sesión que inicies ahí")
-    print("es solo de casebook y no choca con la de tu navegador.")
+    print("Se abrirá Chrome con una sesión separada de tu perfil habitual.")
     print("Completa el login y MFA hasta ver la aplicación. No hace falta copiar cookies ni pulsar Enter.")
     print("La ventana se cerrará al guardar la sesión en el keyring. Ctrl+C cancela.")
     saved = False
@@ -156,8 +149,7 @@ def login_browser(cfg: Config, system: System, timeout_s: int = 300, mode: str =
         return True
 
     try:
-        capture_session(url, cookie_url, accept, timeout_s=timeout_s, cancel=cancel,
-                        profile=None if systems.extension_login(system) else "login")
+        capture_session(url, cookie_url, accept, timeout_s=timeout_s, cancel=cancel)
     except (KeyboardInterrupt, EOFError):
         print("\nCancelado.")
     except BrowserLoginError as exc:

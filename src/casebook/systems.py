@@ -124,20 +124,6 @@ def browser_systems(cfg: Config) -> list[System]:
     return [s for s in all_systems(cfg) if s.browser]
 
 
-def extension_login(system: System) -> bool:
-    """La sesión de este sistema la puede entregar la extensión (la misma de tu Chrome). Si no, el login es siempre
-    en una ventana aparte."""
-    if not system.browser:
-        return False
-    cls = providers.get(PROVIDER_KIND[system.kind], system.provider)
-    return cls is not None and getattr(cls, "extension_login", True)
-
-
-def extension_systems(cfg: Config) -> list[System]:
-    """Los sistemas cuya sesión entrega la extensión de Chrome."""
-    return [s for s in browser_systems(cfg) if extension_login(s)]
-
-
 def get(cfg: Config, system_id: str) -> System:
     for system in all_systems(cfg):
         if system.id == system_id:

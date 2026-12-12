@@ -120,10 +120,9 @@ En modo desarrollo no hacen falta: basta `git pull`.
 **Sin pack:** `casebook source add` pregunta el tipo, el proveedor y sus campos; `casebook pack init mi-equipo
 --name mi-equipo` arma uno para compartir.
 
-**Login sin fricción:** para las fuentes que inician sesión en el navegador, la extensión de Chrome entrega la
-sesión sola y pide permiso solo para los dominios de tus fuentes. La consola de Dashboards es la excepción: su
-sesión no se comparte con tu Chrome, y `login` abre una ventana aparte con un perfil solo de casebook. Detalle en
-[Login y diagnóstico](docs/login-y-doctor.md#extensión-de-chrome).
+**Login sin fricción:** para las fuentes que inician sesión en el navegador (la consola de Dashboards, por
+ejemplo), la extensión de Chrome entrega la sesión sola. Pide permiso solo para los dominios de tus fuentes.
+Detalle en [Login y diagnóstico](docs/login-y-doctor.md#extensión-de-chrome).
 
 ## Documentación
 

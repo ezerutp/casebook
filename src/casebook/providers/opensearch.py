@@ -29,8 +29,6 @@ class DashboardsProxy(Provider):
     name = "dashboards-proxy"
     label = "OpenSearch Dashboards (consola, por túnel SSH)"
     auth = "browser"
-    # Dashboards con Cognito rota el refresh token: casebook necesita su propia sesión, no la de tu Chrome.
-    extension_login = False
     fields = (
         Field("domain", "Dominio del cluster", required=True, help="va en SNI y en Host; el certificado se verifica"),
         Field("tunnel_port", "Puerto local del túnel", int, required=True, help="el LocalForward del host de ssh"),

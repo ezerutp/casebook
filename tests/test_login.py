@@ -51,8 +51,7 @@ def test_browser_cw_captures_validates_and_saves_only_api_cookie(monkeypatch, sa
 
     api(monkeypatch, web_logs())
 
-    def capture(url, cookie_url, accept, timeout_s, cancel=None, profile=None):
-        assert profile is None  # la sesión de CloudWatch se comparte con Chrome: sin perfil persistente
+    def capture(url, cookie_url, accept, timeout_s, cancel=None):
         assert url == 'https://logs.acme.example/login'
         assert cookie_url == 'https://api-logs.acme.example/me'
         assert timeout_s == 90
@@ -190,39 +189,3 @@ def test_login_with_extension_stops_when_cancelled(monkeypatch, capsys):
     monkeypatch.setattr(native_host, 'last_result', lambda system: None)
     assert login._login_with_extension('cw', 'https://logs.acme.example', 300, cancel=lambda: True) == 1
     assert 'Cancelado' in capsys.readouterr().out
-
-
-def _jwt(exp):
-    import base64, json
-    payload = base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode().rstrip("=")
-    return f"h.{payload}.s"
-
-
-def test_os_logs_in_on_its_own_window_even_with_the_extension(monkeypatch, saved):
-    """Con la extensión conectada, OpenSearch igual abre la ventana aparte, con el perfil persistente de casebook."""
-    from casebook import browser_login, native_host
-
-    native_host.set_profiles(["Default"])
-    native_host.handle(acme(), {"type": "targets"})
-    assert native_host.connected()
-    api(monkeypatch, lambda request: httpx.Response(200))
-    monkeypatch.setattr(login, "_open_in_chrome", lambda *a: pytest.fail("no debe usar tu Chrome"))
-    used = []
-
-    def capture(url, cookie_url, accept, timeout_s, cancel=None, profile=None):
-        used.append(profile)
-        return accept(GOOD)
-
-    monkeypatch.setattr(browser_login, "capture_session", capture)
-    assert login.login_browser(acme(), system("os")) == 0
-    assert used == ["login"] and saved["os"] == GOOD
-
-
-def test_validation_never_spends_an_expiring_refresh_token(monkeypatch):
-    """Probar una cookie vencida haría que el servidor la renueve: se rechaza sin pedido."""
-    import time
-
-    api(monkeypatch, lambda request: pytest.fail("no debe hacer el pedido"))
-    stale = f"ID-TOKEN={_jwt(time.time() - 5)}; ACCESS-TOKEN=a; REFRESH-TOKEN=r; security_authentication=s"
-    result = login.validate_os(acme(), "prod", stale)
-    assert not result.ok and result.retry
