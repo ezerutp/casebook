@@ -280,7 +280,7 @@ function createOnboarding() {
   // --- entrar y salir del modo demo -----------------------------------------------------------------------
 
   async function enterDemo() {
-    demo.restore = { hash: location.hash, filter: state.sessionFilter, search: $("#search").value };
+    demo.restore = { hash: location.hash, filter: state.sessionFilter, search: palette.query };
     api.useTransport(demoTransport);
     Object.assign(demo, { active: true, sessions: [], events: new Map(), nextId: 1, runs: new Map(), chain: Promise.resolve(), approval: null });
     demo.slack = { enabled: true, listening: true, analyzing: false, queued: 0, today: 0, max_per_day: 20,
@@ -294,8 +294,7 @@ function createOnboarding() {
       .to(main, { opacity: 0, y: 8, duration: D(0.25), ease: "power2.in" }, "<0.05");
 
     if (cardModal.open) cardModal.close();
-    $("#search").value = "";
-    runSearch("");
+    palette.setQuery("");
     state.sessionFilter = { origin: "all", errors: false, week: false };
     state.sessions = [];
     state.current = null;
@@ -324,8 +323,7 @@ function createOnboarding() {
     route();
     slackPanel.refresh();
     if (search) {
-      $("#search").value = search;
-      runSearch(search);
+      palette.setQuery(search);
     }
     gsap.from("#case-tabs > a", { x: -12, opacity: 0, duration: D(0.35), stagger: D(0.02), ease: "power2.out", clearProps: "all" });
   }

@@ -78,7 +78,7 @@ def test_una_carpeta_sin_manifest_o_con_id_raro_tampoco(static):
     (static / "templates" / "vacia").mkdir()
     add_template(static, tid="X_mal", id="X_mal")
     valid, invalid = templates.discover()
-    assert [t["id"] for t in valid] == ["consola"]
+    assert [t["id"] for t in valid] == ["consola", "indigo"]
     assert set(invalid) == {"vacia", "X_mal"}
 
 
