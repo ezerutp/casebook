@@ -12,8 +12,8 @@ import re
 import httpx
 import pytest
 
-from test_browser_viewer import (Q_COUNT, Q_USERS, chromium, copied, make_viewer,  # noqa: F401 (fixtures)
-                                 open_page, types_of, wait_until)
+from test_browser_viewer import (DESKTOP, MOBILE, Q_COUNT, Q_LOGS, Q_USERS, chromium,  # noqa: F401 (fixtures)
+                                 copied, make_viewer, open_page, types_of, wait_until)
 from viewer_browser import started
 
 pytestmark = pytest.mark.browser
@@ -227,4 +227,111 @@ def test_consola_y_editorial_en_caliente(open_page, viewer):
     assert r.status_code == 200, r.text
     page.wait_for_function("casebook.templates.mounted === 'consola'")
     assert page.locator("#timeline > li.row").count() == 6
+    assert page.errors == []
+
+
+# --- celular ----------------------------------------------------------------------------------------------------
+
+
+def mscreen(page):
+    return page.locator(".ed").get_attribute("data-mscreen")
+
+
+def test_mobile_sesiones_informe_y_consulta(open_page, viewer):
+    """B en el celular: Sesiones → Informe → Consulta salen de la dirección (el «atrás» vuelve un paso), las
+    pestañas pasan a la barra de abajo y todas las capacidades siguen ahí."""
+    sid = viewer.ids["current"]
+    page = open_page("/?template=editorial#/sessions", viewport=MOBILE)
+    page.wait_for_function("casebook.templates.mounted === 'editorial'")
+    assert page.evaluate("document.documentElement.dataset.template") == "editorial"  # el manifest ya tiene mobile
+    page.locator(".ed-case").first.wait_for(state="visible")
+    assert mscreen(page) == "cases"
+    assert page.locator(".ed-side").is_visible() and page.locator(".ed-main").is_hidden()
+    assert page.locator(".ed-tabs .ed-tab").count() == 4
+    assert page.locator(".ed-tabs .ed-tab[aria-current='page']").inner_text().strip() == "Sesiones"
+
+    page.locator(f".ed-case[href='#/sessions/{sid}']").click()
+    page.wait_for_function("document.querySelector('.ed').dataset.mscreen === 'case'")
+    assert page.locator(".ed-m-back-label").inner_text() == "Sesiones"
+    assert page.locator(".ed-title").inner_text() == "SUP-1042"
+    assert page.locator(".ed-side").is_hidden() and page.locator(".ed-top").is_hidden()
+    assert page.locator("#ed-log > .card").count() == 6
+
+    entry(page, Q_USERS).locator(".ed-row").click()
+    page.wait_for_function("document.querySelector('.ed').dataset.mscreen === 'query'")
+    assert page.url.endswith(f"/{Q_USERS}")
+    assert page.locator("#ed-log > .card[data-open]").count() == 1
+    assert page.locator("#ed-log > .card:visible").count() == 1
+    assert page.locator(".ed-m-back-label").inner_text() == "SUP-1042"
+    actions = page.locator(".ed-log > .card[data-open] .card-actions")
+    assert actions.locator(".repeat[data-window='same']").is_visible()
+    assert actions.locator(".copy-query").is_visible()
+    assert actions.locator(".edit-run").is_hidden()  # en el celular no entra: sigue en el DOM
+
+    page.go_back()
+    page.wait_for_function("document.querySelector('.ed').dataset.mscreen === 'case'")
+    # De vuelta en el informe las tarjetas se ven como líneas, aunque la elegida siga marcada.
+    assert page.locator("#ed-log > .card[data-open]").count() == 1
+    assert page.locator("#ed-log > .card[data-open] > .tab-panel:visible").count() == 0
+
+    page.locator(".ed-m-back").click()
+    page.wait_for_function("document.querySelector('.ed').dataset.mscreen === 'cases'")
+    # Las pestañas de la barra de abajo llevan a las vistas compartidas.
+    page.locator(".ed-tabs .ed-tab[data-view='knowledge']").click()
+    page.wait_for_function("document.querySelector('.ed').dataset.mscreen === 'other'")
+    page.locator("#knowledge-view").wait_for(state="visible")
+    assert page.locator(".ed-tabs .ed-tab[data-view='knowledge']").get_attribute("aria-current") == "page"
+
+    # Todas las capacidades obligatorias también están en el celular.
+    missing = page.evaluate("""casebook.capabilities
+        .filter((c) => !document.querySelector(`[data-cap~="${c.id}"]`))
+        .map((c) => c.id)""")
+    assert missing == []
+    assert page.errors == []
+
+
+def test_mobile_el_detalle_de_la_consulta(open_page, viewer):
+    """La consulta a página entera: encabezado con la tool y el entorno, meta con el estado, las pestañas y cada
+    registro con sus campos; las acciones fijas abajo copian y re-ejecutan."""
+    page = open_page(f"/?template=editorial#/sessions/{viewer.ids['current']}/{Q_USERS}", viewport=MOBILE)
+    page.wait_for_function("casebook.templates.mounted === 'editorial'")
+    page.wait_for_selector("#ed-log > .card[data-open]", state="visible")
+    assert mscreen(page) == "query"
+    assert page.locator(".ed-kicker").is_hidden()
+    assert "db_select" in page.locator(".card[data-open] > .card-head").inner_text().lower()
+    assert page.locator(".card[data-open] > .purpose").inner_text() == "Buscar al usuario por email"
+    assert "3 filas" in page.locator(".card[data-open] > .meta-line").inner_text()
+    assert page.locator(".card[data-open] > .meta-line .status").inner_text() == "ok"
+
+    opened = page.locator(".ed-log > .card[data-open]")
+    rows = opened.locator(".tab-panel[data-panel='result'] tbody tr")
+    assert rows.count() == 3
+    assert rows.first.locator("td[data-col='email']").count() == 1
+    assert "a***@ejemplo.com" in rows.first.inner_text()
+
+    opened.locator(".insp-tabs [data-tab='query']").click()
+    assert "SELECT id, email" in opened.locator(".tab-panel[data-panel='query']").inner_text()
+    opened.locator(".insp-tabs [data-tab='result']").click()
+
+    csv = copied(page, opened.locator(".copy-csv"))
+    assert csv.splitlines()[0] == "id,email,created_at"
+    assert page.errors == []
+
+
+def test_el_corte_de_escritorio_al_celular_es_el_mismo_montaje(open_page, viewer):
+    """Achicar la ventana cambia de pantalla sin recargar ni volver a montar la plantilla (B ya tiene mobile)."""
+    page = open_page(f"/?template=editorial#/sessions/{viewer.ids['current']}", viewport=DESKTOP)
+    page.wait_for_function("casebook.templates.mounted === 'editorial'")
+    page.locator("#ed-log > .card").first.wait_for(state="visible")
+    page.evaluate("window.__ed = document.querySelector('.ed')")  # el mismo nodo: no se volvió a montar
+    assert page.locator(".ed-side").is_visible() and page.locator(".ed-main").is_visible()
+
+    page.set_viewport_size(MOBILE)
+    page.wait_for_function("document.querySelector('.ed').dataset.mscreen === 'case'")
+    assert page.locator(".ed-side").is_hidden() and page.locator(".ed-top").is_hidden()
+
+    page.set_viewport_size(DESKTOP)
+    page.wait_for_function("document.querySelector('.ed').dataset.mscreen === 'case'")
+    assert page.locator(".ed-side").is_visible() and page.locator(".ed-main").is_visible()
+    assert page.evaluate("window.__ed === document.querySelector('.ed')") is True
     assert page.errors == []

@@ -21,11 +21,11 @@
     </button>
     <div class="ed-status">
       <button class="ed-pill" id="ed-slack" data-cap="slack" data-state="off" aria-expanded="false" aria-controls="ed-slack-pop" hidden>
-        <span data-icon="slack"></span><span class="ed-pill-label">Slack</span><span class="ed-dot" aria-hidden="true"></span></button>
+        <span data-icon="slack"></span><span class="ed-pill-label">Slack</span><span class="ed-pill-short">Slack</span><span class="ed-dot" aria-hidden="true"></span></button>
       <button class="ed-pill" id="ed-conns" data-cap="connections" data-state="unknown" aria-expanded="false" aria-controls="ed-conn-pop" data-tip="Estado de las conexiones" data-tip-place="bottom">
-        <span data-icon="health"></span><span class="ed-pill-label">Conexiones</span><span class="ed-dot" aria-hidden="true"></span></button>
+        <span data-icon="health"></span><span class="ed-pill-label">Conexiones</span><span class="ed-pill-short">Conexiones</span><span class="ed-dot" aria-hidden="true"></span></button>
       <button class="ed-pill" id="ed-remote" data-cap="remote" data-state="off" aria-expanded="false" aria-controls="ed-remote-pop" data-tip="Visor remoto" data-tip-place="bottom">
-        <span data-icon="external"></span><span class="ed-pill-label">Remoto</span><span class="ed-dot" aria-hidden="true"></span></button>
+        <span data-icon="external"></span><span class="ed-pill-label">Remoto</span><span class="ed-pill-short">Remoto</span><span class="ed-dot" aria-hidden="true"></span></button>
     </div>
   </header>
 
@@ -36,6 +36,9 @@
         <span class="ed-count" id="ed-count"></span>
         <button class="ed-chip" id="ed-guide" data-cap="guide" data-tip="La guía recorre el visor con un caso de ejemplo (en Consola)">Guía</button>
       </div>
+      <button class="ed-m-search" id="ed-m-search" data-tip="Buscar en todas las sesiones" aria-haspopup="dialog" aria-controls="palette">
+        <span data-icon="os"></span><span>Buscar en todas las sesiones</span>
+      </button>
       <div class="ed-seg" role="group" aria-label="Filtrar sesiones" data-cap="session-filter">
         <button data-filter="all">Todas</button>
         <button data-filter="card">Cards</button>
@@ -56,6 +59,13 @@
       <section class="ed-report" id="ed-report" aria-live="off"></section>
     </main>
   </div>
+
+  <nav class="ed-tabs" aria-label="Secciones">
+    <a class="ed-tab" href="#/sessions" data-view="sessions"><span data-icon="sessions"></span><span>Sesiones</span></a>
+    <a class="ed-tab" href="#/knowledge" data-view="knowledge" data-cap="knowledge"><span data-icon="db"></span><span>Conocimiento</span></a>
+    <a class="ed-tab" href="#/skills" data-view="skills" data-cap="skills"><span data-icon="skills"></span><span>Skills</span></a>
+    <a class="ed-tab" href="#/settings" data-view="settings" data-cap="settings"><span data-icon="settings"></span><span>Ajustes</span></a>
+  </nav>
 </div>
 
 <div class="popover ed-pop" id="ed-slack-pop" hidden></div>
@@ -97,6 +107,26 @@
   const currentView = () => router.current().view;
   const origin = (s) => selectors.sessionOrigin(s, S().meta.card_prefix);
   const running = (s) => s.id === S().analyzingSession || (s.id === S().current && model.totals(S().session).running > 0);
+
+  // Mobile (≤ 760 px): las pantallas salen de la dirección, como en Consola y en A. #/sessions es la lista,
+  // #/sessions/<id> el informe y #/sessions/<id>/<clave> la consulta; el «atrás» del teléfono vuelve un paso.
+  const mobileQuery = window.matchMedia("(max-width: 760px)");
+  const isMobile = () => mobileQuery.matches;
+  const screen = () => ui.root?.querySelector(".ed")?.dataset.mscreen;
+
+  function setScreen() {
+    const ed = ui.root?.querySelector(".ed");
+    if (!ed) return;
+    const r = router.current();
+    ed.dataset.mscreen = r.view !== "sessions" ? "other" : r.session == null ? "cases" : r.card ? "query" : "case";
+    const back = $(".ed-m-back");
+    if (back) {
+      const query = ed.dataset.mscreen === "query";
+      const session = currentSession();
+      back.href = query ? router.href({ session: S().current }) : "#/sessions";
+      $(".ed-m-back-label", back).textContent = query ? session?.name || session?.card || "Informe" : "Sesiones";
+    }
+  }
 
   // --- lista de sesiones ---------------------------------------------------------------------------------------
 
@@ -193,9 +223,15 @@
       $(".ed-none", box).textContent = S().sessions.length
         ? "Elige una sesión de la izquierda, o búscala con ⌘K."
         : "Todavía no hay sesiones. Pídele a Claude que investigue un caso y aquí verás su informe.";
+      setScreen();
       return;
     }
-    box.innerHTML = `<header class="ed-head">
+    box.innerHTML = `<nav class="ed-m-nav" aria-label="Volver">
+        <a class="ed-m-back" href="#/sessions"><span data-icon="chevron"></span><span class="ed-m-back-label">Sesiones</span></a>
+        <span class="grow"></span>
+        <button class="icon-btn ed-m-download" id="ed-m-download" aria-label="Descargar la investigación en Markdown" data-tip="Descargar .md"><span data-icon="download"></span></button>
+      </nav>
+      <header class="ed-head">
         <div class="ed-head-t"><p class="ed-kicker"></p><h1 class="ed-title"></h1></div>
         <div class="ed-head-actions">
           <div class="ed-loop" data-cap="loop"></div>
@@ -216,7 +252,7 @@
           </div>
         </div>
         <div class="ed-metrics">
-          <div class="ed-metric"><span class="ed-metric-label">Consultas</span><span class="ed-metric-value" id="ed-m-consultas">—</span></div>
+          <div class="ed-metric"><span class="ed-metric-label">Consultas</span><span class="ed-metric-value" id="ed-m-consultas"><span class="ed-mv-long">—</span><span class="ed-mv-short">—</span></span></div>
           <div class="ed-metric"><span class="ed-metric-label">Duración</span><span class="ed-metric-value" id="ed-m-duration">—</span></div>
           <div class="ed-metric"><span class="ed-metric-label">Fuentes</span><span class="ed-metric-value mono" id="ed-m-sources">—</span></div>
         </div>
@@ -237,6 +273,7 @@
     fillIcons(box);
     $("#ed-new").addEventListener("click", () => casebook.ui.manualEditor?.openNew());
     $("#ed-md").addEventListener("click", downloadMarkdown);
+    $("#ed-m-download").addEventListener("click", downloadMarkdown);
     $("#ed-all").addEventListener("click", () => {
       ui.filter = "all";
       applyFilter();
@@ -253,6 +290,7 @@
       if (key) focusCard(key);
     });
     renderHead();
+    setScreen();
   }
 
   async function downloadMarkdown() {
@@ -399,7 +437,8 @@
 
     const t = model.totals(s);
     const os = s.stats.os?.total || 0;
-    $("#ed-m-consultas", box).textContent = t.total ? `${t.total}${os ? ` · ${os} OpenSearch` : ""}` : "—";
+    $(".ed-mv-long", box).textContent = t.total ? `${t.total}${os ? ` · ${os} OpenSearch` : ""}` : "—";
+    $(".ed-mv-short", box).textContent = t.total ? `${t.total}${os ? ` · ${os} OS` : ""}` : "—";
     $("#ed-m-duration", box).textContent = s.lastTs ? duration(session.created_at, s.lastTs) : "—";
     const sources = [...s.sources.values()].sort((a, b) => b.total - a.total);
     $("#ed-m-sources", box).textContent = sources.length
@@ -558,7 +597,10 @@
       b.dataset.kind = f.kind;
       if (f.cap) b.dataset.cap = f.cap;
       b.setAttribute("aria-pressed", String(ui.filter === f.kind));
-      b.textContent = f.kind === "all" ? f.label : `${f.label} · ${n}`;
+      b.innerHTML = `<span class="ed-f-label"></span><span class="ed-f-n"></span>`;
+      $(".ed-f-label", b).textContent = f.label;
+      $(".ed-f-n", b).textContent = f.kind === "all" ? "" : ` · ${n}`;
+      b.setAttribute("aria-label", f.kind === "all" ? f.label : `${f.label}: ${n}`);
       b.addEventListener("click", () => {
         ui.filter = f.kind;
         applyFilter();
@@ -614,10 +656,17 @@
       el.dataset.open = "1";
       el.classList.add("selected");
       store.set("selected", el.dataset.key);
-      if (S().current != null) router.replace({ session: S().current, card: el.dataset.key });
     } else {
       el.dataset.open = "";
       el.classList.remove("selected");
+    }
+    // En el celular cada tarjeta es su propia pantalla: se navega (así el «atrás» vuelve al informe); en escritorio
+    // se elige en la dirección sin tocar el historial.
+    if (isMobile()) {
+      if (open && router.current().card !== el.dataset.key) router.go({ session: S().current, card: el.dataset.key });
+      else if (!open && screen() === "query") router.go({ session: S().current });
+    } else if (open && S().current != null) {
+      router.replace({ session: S().current, card: el.dataset.key });
     }
     el.querySelector(":scope > .ed-row")?.setAttribute("aria-expanded", String(open));
   }
@@ -673,6 +722,8 @@
     btn.dataset.state = !items.length ? "unknown" : fail ? "fail" : warn ? "warn" : "ok";
     $(".ed-pill-label", btn).textContent = !items.length ? "Conexiones" : fail ? `${fail} ${fail === 1 ? "conexión falla" : "conexiones fallan"}`
       : warn ? `${warn} con aviso` : "Conexiones ok";
+    $(".ed-pill-short", btn).textContent = !items.length ? "Conexiones" : fail ? `${fail} ${fail === 1 ? "falla" : "fallan"}`
+      : warn ? `${warn} avisan` : "Conexiones";
     btn.dataset.tip = !items.length ? "Conexiones sin revisar" : fail ? `Conexiones: ${fail} con falla` : warn ? `Conexiones: ${warn} con aviso` : "Conexiones ok";
     $("#ed-conn-when").textContent = h ? `revisado ${relTime(h.ts)}` : "";
     if (typeof settingsView !== "undefined" && settingsView) settingsView.onHealth(h);
@@ -717,6 +768,7 @@
     btn.dataset.state = st?.active ? "ok" : st?.error ? "warn" : "off";
     btn.dataset.tip = !st ? "Visor remoto" : st.active ? "Visor remoto encendido (Tailscale)" : st.error ? `Visor remoto apagado: ${st.error}` : "Visor remoto apagado";
     $(".ed-pill-label", btn).textContent = st?.active ? "Remoto encendido" : "Remoto";
+    $(".ed-pill-short", btn).textContent = st?.active ? "Remoto · on" : "Remoto";
     $("#ed-remote-status").textContent = !st ? "Sin datos del visor remoto." : st.active
       ? `Encendido por Tailscale en ${st.url}.` : st.error ? `Apagado: ${st.error}` : "Apagado.";
     $("#ed-remote-when").textContent = st?.active && st.since ? relTime(st.since * 1000) : "";
@@ -757,6 +809,7 @@
     btn.dataset.state = st.analyzing ? "run" : failing ? "fail" : st.enabled ? "ok" : "off";
     $(".ed-pill-label", btn).textContent = st.analyzing ? "Slack: analizando…" : failing ? "Slack: con problemas"
       : st.enabled ? `Slack: vigilando · ${st.today}/${st.max_per_day}` : "Slack: apagada";
+    $(".ed-pill-short", btn).textContent = "Slack";
     btn.dataset.tip = st.analyzing ? "Slack: analizando…" : failing ? "Slack: con problemas"
       : st.enabled ? `Slack: vigilando · ${st.today}/${st.max_per_day} análisis hoy` : "Slack: vigilancia apagada";
   }
@@ -789,9 +842,10 @@
       const el = $(`#${v}-view`);
       if (el) el.hidden = v !== view;
     });
-    document.querySelectorAll(".ed-navlink[data-view]").forEach((a) =>
+    document.querySelectorAll("[data-view]").forEach((a) =>
       a.dataset.view === view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
     syncTitle();
+    setScreen();
   }
 
   function route() {
@@ -801,11 +855,13 @@
     if (r.view === "knowledge") return knowledgeView.show();
     if (r.view === "skills") return skillsView.show();
     if (r.session == null) {
-      if (S().current != null) router.replace({ session: S().current });
+      if (S().current != null && !isMobile()) router.replace({ session: S().current });
+      setScreen();
       return;
     }
     if (r.session !== S().current) session_.open(r.session);
     else if (r.card) focusCard(r.card);
+    setScreen();
   }
 
   function onBatch(batch) {
@@ -839,6 +895,7 @@
     renderHead();
     applyFilter();
     renderList();
+    setScreen();
     if (key) requestAnimationFrame(() => focusCard(key));
   }
 
@@ -874,6 +931,7 @@
       fillIcons(root);
       const main = $(".ed-main", root);
 
+      $("#ed-m-search").addEventListener("click", () => ui.palette.open());
       ui.palette = createPalette({
         slot: root,
         commands: () => [
@@ -929,6 +987,10 @@
 
       lifetime.onEnd(store.subscribe(onBatch));
       lifetime.onEnd(router.onChange(route));
+      lifetime.listen(mobileQuery, "change", () => {
+        popovers.hide();
+        setScreen();
+      });
       lifetime.every(() => {
         renderList();
         if (ui.health && !rechecking) $("#ed-conn-when").textContent = `revisado ${relTime(ui.health.ts)}`;
@@ -938,8 +1000,9 @@
       renderHealth(S().health);
       renderList();
       const id = router.current().session ?? S().current ?? S().sessions[0]?.id ?? null;
-      if (id != null && currentView() === "sessions" && router.current().session == null) router.replace({ session: id });
+      if (id != null && currentView() === "sessions" && router.current().session == null && !isMobile()) router.replace({ session: id });
       showView(currentView());
+      setScreen();
       await session_.open(id);
       if (currentView() === "settings") settingsView.show();
       skillsView.init();

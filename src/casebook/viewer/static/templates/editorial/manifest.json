@@ -4,8 +4,9 @@
   "description": "Se lee como un informe: la conclusión arriba, la evidencia que la sostiene y la bitácora completa.",
   "engine": 1,
   "modes": ["dark", "light"],
-  "mobile": false,
+  "mobile": true,
   "css": ["palettes.css", "layout.css"],
   "js": ["template.js"],
+  "preview": "preview.png",
   "themeColor": { "dark": "#16130f", "light": "#faf8f5" }
 }
