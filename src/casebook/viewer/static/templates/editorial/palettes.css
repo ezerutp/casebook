@@ -1,0 +1,65 @@
+/* B · Claro editorial: sus paletas (rediseno-visor.figcraft, páginas 2 y 2b). Papel cálido y tinta, acento petróleo;
+   los títulos van en serif y los datos en mono (lo pone layout.css). data-theme siempre trae el modo efectivo. */
+
+/* Claro: papel #FAF8F5, superficie blanca y tinta #1F1B16, como en el diseño. ok va un tono más oscuro que el
+   #15803D del diseño (#166534): así pasa AA como texto sobre --panel, --surface-2 y --ok-soft, no solo sobre blanco. */
+:root[data-template="editorial"][data-theme="light"] {
+  color-scheme: light;
+  --bg: #faf8f5;
+  --panel: #ffffff;
+  --surface-2: #f3efe8;
+  --border: #e7e2da;
+  --text: #1f1b16;
+  --muted: #6f675c;
+  --accent: #0f766e;       /* petróleo: texto, enlaces y lo elegido */
+  --accent-fill: #0f766e;  /* relleno del botón principal, con texto blanco (5.5:1) */
+  --on-accent: #ffffff;
+  --accent-soft: #e3f1ef;
+  --accent-solid: #0f766e;
+  --ok: #166534;
+  --ok-soft: #e7f4ea;
+  --run: #b45309;
+  --run-soft: #fbf0e2;
+  --fail: #b91c1c;
+  --fail-soft: #fbe9e7;
+  --code-bg: #f6f3ee;
+  --note-bg: #f5eefb;
+  --note-border: #e6d6f7;
+  --svc-os: #0f766e;
+  --svc-cw: #c2410c;
+  --svc-db: #1d4ed8;
+  --svc-note: #7e22ce;
+  --svc-slack: #be185d;
+  --env-prod: #b45309;
+}
+
+/* Oscuro: papel y tinta invertidos en los mismos tonos cálidos; el petróleo se aclara para leerse sobre la tinta. */
+:root[data-template="editorial"][data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #16130f;
+  --panel: #1f1b16;
+  --surface-2: #28231d;
+  --border: #363027;
+  --text: #ede8df;
+  --muted: #a39a8c;
+  --accent: #3fbfb1;
+  --accent-fill: #3fbfb1;
+  --on-accent: #0b1f1d;
+  --accent-soft: #16322f;
+  --accent-solid: #2ba79a;
+  --ok: #4ade80;
+  --ok-soft: #14301f;
+  --run: #f5b454;
+  --run-soft: #3a2a16;
+  --fail: #f87171;
+  --fail-soft: #3a1c18;
+  --code-bg: #221e19;
+  --note-bg: #241a30;
+  --note-border: #3a2c4e;
+  --svc-os: #3fbfb1;
+  --svc-cw: #fb923c;
+  --svc-db: #60a5fa;
+  --svc-note: #c084fc;
+  --svc-slack: #f472b6;
+  --env-prod: #f5b454;
+}

@@ -167,6 +167,8 @@ class Config:
     approval_timeout_s: float = 180
     # Abrir el visor en el navegador en la primera session_start si no hay ninguna pestaña conectada.
     viewer_auto_open: bool = True
+    # La plantilla del visor (static/templates/<id>): la misma en el visor local, la PWA y cualquier dispositivo.
+    viewer_template: str = "consola"
     # Defaults copied into new investigations; existing sessions keep their own values.
     loop_enabled: bool = False
     loop_max_additional_reviews: int = 1
@@ -382,6 +384,8 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("viewer.host", "viewer_host", str, restart=True, choices=("127.0.0.1", "::1", "localhost")),
     Setting("viewer.port", "viewer_port", int, 1024, 65535, restart=True),
     Setting("viewer.auto_open", "viewer_auto_open", bool),
+    # Las opciones dependen de las carpetas de static/templates: put_settings las valida (no hay choices fijas).
+    Setting("viewer.template", "viewer_template", str),
     Setting("viewer.approval_timeout_s", "approval_timeout_s", float, 10, 900),
     Setting("jira.base_url", "jira_base_url", str, optional=True),
     Setting("remote.port", "remote_port", int, 1024, 65535),

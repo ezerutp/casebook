@@ -16,7 +16,68 @@ function renderKnowledgeLinks(card, knowledge) {
   card.append(box);
 }
 
-const knowledgeView = (() => {
+// El marcado de la vista: la plantilla le da un slot (casebook: vistas compartidas) y createKnowledgeView(slot) lo arma.
+const KNOWLEDGE_MARKUP = `<section id="knowledge-view" class="skills-view knowledge-view" hidden aria-labelledby="knowledge-title">
+  <div class="skills-list knowledge-side">
+    <div class="skills-head">
+      <h2 id="knowledge-title">Conocimiento</h2>
+      <button id="knowledge-reload"><span class="btn-icon" data-icon="refresh" aria-hidden="true"></span><span>Actualizar</span></button>
+    </div>
+    <p class="skills-intro">Lo aprendido entre investigaciones, con su evidencia y fecha de verificación.</p>
+    <div class="knowledge-toolbar" role="toolbar" aria-label="Importar y compartir conocimiento">
+      <button id="knowledge-import-file" data-tip="Importa un archivo exportado por otra persona. Las entradas que ya tienes se omiten."><span class="btn-icon" data-icon="upload" aria-hidden="true"></span><span>Importar</span></button>
+      <button id="knowledge-export" data-tip="Descarga todas las entradas, firmadas, para compartirlas."><span class="btn-icon" data-icon="download" aria-hidden="true"></span><span>Exportar</span></button>
+      <button id="knowledge-pull" hidden data-tip="Trae la rama de conocimiento del repo del pack. Solo entran las entradas que no tienes."><span class="btn-icon" data-icon="team" aria-hidden="true"></span><span>Traer del equipo</span></button>
+      <button id="knowledge-import" data-tip="Importa los esquemas que ya quedaron en tus sesiones; no consulta servicios. Repetirlo no duplica entradas."><span class="btn-icon" data-icon="sessions" aria-hidden="true"></span><span>Desde sesiones</span></button>
+      <input id="knowledge-file" type="file" accept=".json,application/json" hidden>
+    </div>
+    <form id="knowledge-filters" class="knowledge-filters">
+      <input name="q" type="search" class="search" placeholder="Buscar tabla, campo o concepto" aria-label="Buscar en el conocimiento">
+      <div class="knowledge-filter-row">
+        <select name="source" aria-label="Fuente"><option value="">Todas las fuentes</option><option value="mysql">MySQL</option><option value="opensearch">OpenSearch</option><option value="cloudwatch">CloudWatch</option><option value="code">Código</option></select>
+        <select name="status" aria-label="Estado"><option value="">Todos los estados</option><option value="verified">Verificado</option><option value="pending">Por verificar</option><option value="stale">Desactualizado</option></select>
+        <input name="environment" placeholder="Entorno (prod/app)" aria-label="Entorno">
+        <input name="topic" placeholder="Tema (ventas, clicks…)" aria-label="Tema">
+      </div>
+      <button type="submit" hidden>Buscar</button>
+    </form>
+    <p id="knowledge-message" role="status" aria-live="polite"></p>
+    <section class="skills-group">
+      <div class="knowledge-group-head">
+        <h3 id="knowledge-count" aria-live="polite"></h3>
+        <nav class="knowledge-pagination" aria-label="Páginas de conocimiento">
+          <button class="icon-btn" id="knowledge-prev" aria-label="Página anterior" data-tip="Página anterior" disabled>‹</button>
+          <span id="knowledge-page" aria-live="polite">1 / 1</span>
+          <button class="icon-btn" id="knowledge-next" aria-label="Página siguiente" data-tip="Página siguiente" disabled>›</button>
+        </nav>
+      </div>
+      <nav id="knowledge-list" class="knowledge-list" aria-label="Entradas de conocimiento"></nav>
+    </section>
+  </div>
+  <article id="knowledge-detail" class="skill-detail panel" aria-label="Detalle del conocimiento"><p class="empty">Selecciona una entrada para ver su contenido y evidencia.</p></article>
+  <div id="knowledge-notice" class="knowledge-notice" role="status" aria-live="polite" tabindex="-1" hidden></div>
+</section>
+  <dialog id="knowledge-import-modal" class="card-modal knowledge-import-modal" aria-labelledby="knowledge-import-title">
+<div class="modal-bar">
+  <h2 id="knowledge-import-title">Importar conocimiento</h2>
+  <button class="icon-btn modal-close" aria-label="Cerrar" data-icon="close"></button>
+</div>
+<div class="modal-body">
+  <p class="modal-desc"></p>
+  <div class="knowledge-import-counts"></div>
+  <ul class="knowledge-import-items"></ul>
+  <p class="knowledge-import-note"></p>
+  <div class="modal-actions">
+    <button type="button" class="ghost modal-cancel">Cancelar</button>
+    <button type="button" class="primary modal-confirm">Importar</button>
+  </div>
+</div>
+  </dialog>
+`;
+
+let knowledgeView = null;
+function createKnowledgeView(slot) {
+  slot.insertAdjacentHTML("beforeend", KNOWLEDGE_MARKUP); // la vista arma su marcado en el slot de la plantilla
   const filters = document.querySelector("#knowledge-filters");
   const list = document.querySelector("#knowledge-list");
   const detail = document.querySelector("#knowledge-detail");
@@ -44,7 +105,7 @@ const knowledgeView = (() => {
   let selectedId = null;
 
   async function request(url, options) {
-    const r = await fetch(url, options);
+    const r = await api.fetch(url, options);
     const body = await r.json();
     if (!r.ok) throw new Error(typeof body.detail === "string" ? body.detail : `Error ${r.status}`);
     return body;
@@ -431,6 +492,6 @@ const knowledgeView = (() => {
   request("/api/knowledge/share").then(info => { pull.hidden = !info.configured; }).catch(() => {});
   pull.onclick = () => importWithPreview(pull, "Traer del equipo", "Consultando la rama del equipo…", dryRun =>
     request(`/api/knowledge/pull?dry_run=${dryRun}`, {method: "POST", headers: {"x-casebook-viewer": "1"}}));
-  window.addEventListener("beforeunload", e => { if (editing) { e.preventDefault(); e.returnValue = ""; } });
+  lifetime.listen(window, "beforeunload", e => { if (editing) { e.preventDefault(); e.returnValue = ""; } });
   return {show};
-})();
+}

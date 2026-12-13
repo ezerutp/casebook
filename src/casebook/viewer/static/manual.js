@@ -1,7 +1,7 @@
 // Editor de consultas del ingeniero: «Editar y ejecutar» desde una tarjeta o «+ Consulta» nueva. Elige fuente,
 // entorno, tipo y esquema; valida en seco con los mismos guards de las tools (y estima el costo en CloudWatch)
 // mientras escribes, y la consulta corre en la sesión como una más (origin "manual").
-/* global $, state, action, notice, errorText, ICONS, envTone, focusCard, fillIcons */
+/* global $, store, action, notice, errorText, ICONS, envTone, sessionCards, fillIcons */
 
 const manualEditor = (() => {
   const dlg = $("#manual-editor");
@@ -28,7 +28,7 @@ const manualEditor = (() => {
   const el = (sel) => $(sel, dlg);
 
   async function loadOptions() {
-    opts = await fetch("/api/manual/options").then((r) => r.json());
+    opts = await api.fetch("/api/manual/options").then((r) => r.json());
     return opts;
   }
 
@@ -43,7 +43,7 @@ const manualEditor = (() => {
   // --- abrir ---------------------------------------------------------------------------------------------------
 
   async function openNew(preset = {}) {
-    if (state.current == null) return;
+    if (store.state.current == null) return;
     await loadOptions();
     if (!sources().length) {
       notice("No hay fuentes configuradas", "Agrega OpenSearch, MySQL o CloudWatch en Ajustes → Fuentes.", "warn");
@@ -51,7 +51,7 @@ const manualEditor = (() => {
     }
     const svc = preset.svc && source(preset.svc) ? preset.svc : sources()[0].svc;
     form = { svc, env: preset.env || source(svc).envs[0]?.name, tool: preset.tool || TOOLS[svc][0].tool,
-             runMode: "new", parent: null, sessionId: state.current };
+             runMode: "new", parent: null, sessionId: store.state.current };
     el("#manual-editor-title").textContent = "Nueva consulta";
     el(".me-parent").hidden = true;
     render();
@@ -62,7 +62,7 @@ const manualEditor = (() => {
   }
 
   async function openFrom(qid) {
-    const r = await fetch(`/api/queries/${encodeURIComponent(qid)}/args`);
+    const r = await api.fetch(`/api/queries/${encodeURIComponent(qid)}/args`);
     if (!r.ok) return notice("No se pudo abrir la consulta", await errorText(r), "fail");
     const data = await r.json();
     await loadOptions();
@@ -91,7 +91,7 @@ const manualEditor = (() => {
     last = null;
     el(".me-confirm input").checked = false;
     if (!dlg.open) dlg.showModal();
-    window.manualGuide?.refresh?.(form);
+    casebook.ui.manualGuide?.refresh?.(form);
     scheduleCheck(0);
     setTimeout(() => (form.runMode === "edit" ? el(".me-query") : el(".me-entity")).focus(), 30);
   }
@@ -123,14 +123,14 @@ const manualEditor = (() => {
       el(".me-entity").value = "";
       el(".me-query").value = defaultQuery(form.tool);
       render();
-      window.manualGuide?.refresh?.(form);
+      casebook.ui.manualGuide?.refresh?.(form);
       scheduleCheck(0);
     });
     seg(el(".me-envs"), src.envs.map((e) => ({ value: e.name, label: e.name.toUpperCase(), tone: envTone(e.name),
       tip: [e.description, e.hint].filter(Boolean).join(" · ") })), form.env, (env) => {
       form.env = env;
       render();
-      window.manualGuide?.refresh?.(form);
+      casebook.ui.manualGuide?.refresh?.(form);
       scheduleCheck(0);
     });
     const envInfo = src.envs.find((e) => e.name === form.env);
@@ -143,7 +143,7 @@ const manualEditor = (() => {
       if (form.svc === "os") el(".me-query").value = convertOs(text, tool);
       form.tool = tool;
       render();
-      window.manualGuide?.repaint?.();
+      casebook.ui.manualGuide?.repaint?.();
       scheduleCheck(0);
     });
     el(".me-tools-step").hidden = TOOLS[form.svc].length < 2;
@@ -345,8 +345,7 @@ const manualEditor = (() => {
     const { query_id } = await r.json();
     dlg.close();
     notice("Consulta lanzada", "Queda en la sesión como tuya; el agente la ve como evidencia.", "ok");
-    if (state.cards.has(query_id)) focusCard(query_id);
-    else state.focusNext = query_id;
+    sessionCards.focusWhenReady(query_id);
   }
 
   // --- eventos -------------------------------------------------------------------------------------------------
@@ -366,7 +365,7 @@ const manualEditor = (() => {
         if (e.target.matches(".me-confirm input")) return updateRun();
         if (e.target.matches(".me-entity, .me-query, .me-limit, .me-start, .me-end")) {
           el(".me-count-result").textContent = "";
-          if (e.target.matches(".me-entity")) window.manualGuide?.entityChanged?.(form, e.target.value.trim());
+          if (e.target.matches(".me-entity")) casebook.ui.manualGuide?.entityChanged?.(form, e.target.value.trim());
           scheduleCheck();
         }
       });
@@ -408,7 +407,7 @@ const manualEditor = (() => {
   function setEntity(value) {
     el(".me-entity").value = value;
     scheduleCheck(0);
-    window.manualGuide?.entityChanged?.(form, value, 0);
+    casebook.ui.manualGuide?.entityChanged?.(form, value, 0);
   }
 
   function setEntities(names) {
@@ -422,7 +421,7 @@ const manualEditor = (() => {
   return { openNew, openFrom, insert, setQuery, setEntity, setEntities, queryText,
            current: () => form, entity: () => el(".me-entity").value.trim() };
 })();
-window.manualEditor = manualEditor;
+casebook.ui.manualEditor = manualEditor;
 
 
 // Guía del editor: el esquema de la entidad (del conocimiento verificado o traído en vivo), plantillas por tipo de
@@ -484,7 +483,7 @@ const manualGuide = (() => {
     if (!form) return;
     const s = ++seq;
     const q = new URLSearchParams({ source: KIND[form.svc], env: form.env || "", entity: entity || "" });
-    const r = await fetch(`/api/manual/guide?${q}`);
+    const r = await api.fetch(`/api/manual/guide?${q}`);
     if (s !== seq) return;
     data = r.ok ? await r.json() : null;
     paint();
@@ -624,4 +623,4 @@ const manualGuide = (() => {
 
   return { refresh, entityChanged, repaint: () => data && paint() };
 })();
-window.manualGuide = manualGuide;
+casebook.ui.manualGuide = manualGuide;
