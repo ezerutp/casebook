@@ -132,10 +132,10 @@
 
   // --- lista de casos ------------------------------------------------------------------------------------------
 
-  // Hasta qué paso llegó (0 Investigando … 4 Revisión hecha). De la abierta se sabe todo; de las otras, solo el loop.
+  // Hasta qué paso llegó una sesión abierta (0 Investigando … 3 Revisión). De la abierta en el visor se sabe todo; de
+  // las otras, solo el loop.
   function reachedOf(entry) {
     const loop = entry.loop;
-    if (loop?.status === "completed" && loop.current) return 4;
     if (loop && ["reviewing", "pending", "stopping"].includes(loop.status)) return 3;
     if (entry.id !== S().current) return null;
     const s = S().session;
@@ -145,13 +145,53 @@
   }
   const STEPS = ["Investigando", "Conclusión", "Borrador", "Revisión"];
 
+  // Los cuatro pasos con su estado: hecho, en curso, por venir, omitido o parcial. Una sesión cerrada (loop completed o
+  // stopped) no queda a la mitad: lo que no se hizo pasa a omitido y `end` dice cómo cerró (Cerrado o Detenido) y dónde.
+  function progressOf(entry) {
+    const loop = entry?.loop;
+    if (!loop || !["completed", "stopped"].includes(loop.status)) {
+      const reached = entry && reachedOf(entry);
+      if (reached == null) return null;
+      return { reached, end: null,
+        steps: STEPS.map((label, i) => ({ label, state: i < reached ? "done" : i === reached ? "now" : "todo" })) };
+    }
+    const s = entry.id === S().current ? S().session : null;
+    const conc = s && model.conclusion(s);
+    // session_finish exige una conclusión; un loop detenido antes (un análisis interrumpido) puede no tenerla.
+    const concluded = loop.status === "completed" || loop.current > 0 || ["provisional", "final"].includes(conc?.kind);
+    const drafted = !!entry.drafted || !!s?.draft;
+    const loopOff = loop.status === "completed" && !loop.current;
+    const review = !loop.current ? { state: "skip", detail: loopOff ? "loop desactivado" : "omitida" }
+      : loop.status === "completed" ? { state: "done", detail: `${loop.completed}/${loop.maximum}` }
+      : { state: "partial", detail: `${loop.completed} de ${loop.maximum}` };
+    const steps = [
+      { label: STEPS[0], state: "done" },
+      concluded ? { label: STEPS[1], state: "done" } : { label: STEPS[1], state: "skip", detail: "omitida" },
+      drafted ? { label: STEPS[2], state: "done" } : { label: STEPS[2], state: "skip", detail: "omitido" },
+      { label: STEPS[3], ...review },
+    ];
+    const last = steps.findLastIndex((x) => x.state !== "skip");
+    const done = steps.filter((x) => x.state === "done").length;
+    const skipped = steps.filter((x) => x.state === "skip");
+    const stopped = loop.status === "stopped";
+    const where = stopped && review.state === "partial" ? `en Revisión · ${loop.completed}/${loop.maximum}`
+      : done === 4 ? "completo" : last === 2 && !stopped ? "con borrador" : `en ${steps[last].label}`;
+    const why = skipped.length
+      ? `${skipped.length === 1 ? "Omitida" : "Omitidos"}: ${skipped.map((x) => x.label).join(" · ")}${loopOff ? " (loop desactivado)" : ""}`
+      : stopped ? loop.reason || "" : "";
+    return { reached: last, steps, done,
+      end: { state: stopped ? "stop" : "end", label: stopped ? "Detenido" : "Cerrado", detail: where, why, reason: loop.reason || "" } };
+  }
+
   // En curso / Revisión / Cerrado / Con errores; en la abierta, también Borrador listo.
   function caseState(s) {
     const loop = s.loop?.status;
     if (running(s)) return { label: "En curso", tone: "run" };
     if (["reviewing", "pending", "stopping"].includes(loop)) return { label: "Revisión", tone: "warn" };
-    if (["completed", "stopped"].includes(loop) && s.loop?.current) return { label: "Cerrado", tone: "muted" };
+    const closed = loop === "stopped" ? { label: "Detenido", tone: "muted" } : loop === "completed" ? { label: "Cerrado", tone: "muted" } : null;
+    if (closed && s.loop.current) return closed;
     if (s.errors) return { label: "Con errores", tone: "fail" };
+    if (closed) return closed;
     if (s.id === S().current && S().session.draft) return { label: "Borrador listo", tone: "ok" };
     return null;
   }
@@ -218,10 +258,10 @@
       $(".ix-ci-name", a).textContent = s.name !== top ? s.name : "";
       const kind = origin(s) === "slack" ? "Slack · " : "";
       $(".ix-ci-sub", a).textContent = `${kind}${s.events} ${s.events === 1 ? "evento" : "eventos"} · ${relTime(s.last_event_at || s.created_at)}`;
-      const reached = reachedOf(s);
+      const progress = progressOf(s);
       const bar = $(".ix-ci-bar", a);
-      bar.hidden = reached == null;
-      [...bar.children].forEach((seg, i) => (seg.dataset.state = i < reached ? "done" : i === reached ? "now" : "todo"));
+      bar.hidden = !progress;
+      if (progress) [...bar.children].forEach((seg, i) => (seg.dataset.state = progress.steps[i].state));
       parts.push(a);
     }
     if (!shown.length) parts.push(Object.assign(document.createElement("p"), { className: "ix-empty",
@@ -331,28 +371,61 @@
     renderFilters();
   }
 
-  // Investigando → Conclusión → Borrador → Revisión. Cada paso está hecho, en curso o por venir.
+  const MARKS = {
+    skip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M8 12h8"/></svg>',
+    end: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 12.5 3.5 3.5L17.5 8.5"/></svg>',
+    stop: '<svg viewBox="0 0 24 24"><rect x="7.5" y="7.5" width="9" height="9" rx="1.5" fill="currentColor"/></svg>',
+  };
+  const mark = (state, i) => state === "done" ? ICONS.ok : state === "partial" ? "½" : MARKS[state] || String(i + 1);
+
+  // Investigando → Conclusión → Borrador → Revisión, y al cerrar el nodo final (Cerrado o Detenido).
   function renderProgress() {
     const box = $(".ix-progress");
     if (!box) return;
-    const reached = reachedOf(currentSession());
+    const progress = progressOf(currentSession());
+    box.hidden = !progress;
     const note = $(".ix-progress-note");
-    if (note) {
+    if (note) note.hidden = !progress;
+    if (!progress) return;
+    const { reached, steps, end } = progress;
+    if (note && end) {
+      note.innerHTML = `<span class="ix-pn-steps"><span class="ix-pn-end" data-state="${end.state}"></span><b></b><span></span></span>
+        <span class="ix-pn-count"></span><span class="ix-pn-why"></span>`;
+      $(".ix-pn-end", note).innerHTML = MARKS[end.state];
+      $(".ix-pn-steps b", note).textContent = end.label;
+      $(".ix-pn-steps > span:last-child", note).textContent = end.detail;
+      $(".ix-pn-count", note).textContent = end.state === "stop" && steps[3].state === "partial" ? steps[3].detail : `${progress.done} de 4`;
+      $(".ix-pn-why", note).textContent = end.why;
+      $(".ix-pn-why", note).hidden = !end.why;
+    } else if (note) {
       const from = reached > 0 ? `${ICONS.ok}<span></span> → ` : "";
       note.innerHTML = `<span class="ix-pn-steps">${from}<b></b></span><span class="ix-pn-count"></span>`;
-      if (reached > 0) $(".ix-pn-steps span", note).textContent = STEPS[Math.min(reached, 4) - 1];
-      $(".ix-pn-steps b", note).textContent = reached >= 4 ? "Revisión hecha" : STEPS[reached];
-      $(".ix-pn-count", note).textContent = `paso ${Math.min(reached + 1, 4)} de 4`;
+      if (reached > 0) $(".ix-pn-steps span", note).textContent = STEPS[reached - 1];
+      $(".ix-pn-steps b", note).textContent = STEPS[reached];
+      $(".ix-pn-count", note).textContent = `paso ${reached + 1} de 4`;
     }
-    box.replaceChildren(...STEPS.map((label, i) => {
+    const item = (state, label, detail, i) => {
       const li = document.createElement("li");
-      li.dataset.state = i < reached ? "done" : i === reached ? "now" : "todo";
+      li.dataset.state = state;
       li.innerHTML = `<span class="ix-step-mark" aria-hidden="true"></span><span class="ix-step-label"></span>`;
-      $(".ix-step-mark", li).innerHTML = i < reached ? ICONS.ok : String(i + 1);
+      $(".ix-step-mark", li).innerHTML = mark(state, i);
       $(".ix-step-label", li).textContent = label;
-      if (i === reached) li.setAttribute("aria-current", "step");
+      if (detail) li.append(Object.assign(document.createElement("span"), { className: "ix-step-detail", textContent: detail }));
       return li;
-    }));
+    };
+    const items = steps.map((st, i) => {
+      const li = item(st.state, st.label, st.detail, i);
+      if (!end && st.state === "now") li.setAttribute("aria-current", "step");
+      return li;
+    });
+    if (end) {
+      const li = item(end.state, end.label, end.detail);
+      li.classList.add("ix-step-end");
+      li.setAttribute("aria-current", "step");
+      if (end.reason) li.title = end.reason;
+      items.push(li);
+    }
+    box.replaceChildren(...items);
   }
 
   // El loop de revisión: activarlo o apagarlo para esta investigación (la misma regla que Consola).

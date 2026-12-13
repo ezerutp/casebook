@@ -209,6 +209,31 @@ body { display: block; }
 .ix-step-mark svg { width: 12px; height: 12px; }
 [data-state="done"] > .ix-step-mark { border-color: var(--ok); color: var(--ok); }
 [data-state="now"] > .ix-step-mark { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+/* Al cerrar: lo omitido queda punteado y el recorrido termina en un nodo verde (Cerrado) o gris (Detenido). */
+.ix-progress { --dash: color-mix(in srgb, var(--muted) 40%, transparent); }
+.ix-progress li[data-state]:not(:last-child):has(+ li[data-state="skip"])::after,
+.ix-progress li[data-state="skip"]:not(:last-child)::after {
+  height: 1.5px; background: repeating-linear-gradient(90deg, var(--dash) 0 4px, transparent 4px 8px);
+}
+.ix-progress li[data-state="skip"] { color: color-mix(in srgb, var(--muted) 65%, transparent); }
+[data-state="skip"] > .ix-step-mark { border-style: dashed; border-color: var(--dash); color: var(--dash); }
+.ix-progress li[data-state="partial"] { color: var(--text); }
+[data-state="partial"] > .ix-step-mark { border-style: dashed; border-color: var(--run); color: var(--run); background: var(--run-soft); font-weight: 600; }
+.ix-progress li.ix-step-end { font-weight: 600; }
+.ix-progress li[data-state="end"] { color: var(--ok); }
+.ix-progress li[data-state="stop"] { color: var(--text); }
+[data-state="end"] > .ix-step-mark { border-color: var(--ok); background: var(--ok); color: var(--panel); }
+[data-state="stop"] > .ix-step-mark { border-color: var(--muted); background: var(--muted); color: var(--panel); }
+.ix-step-detail { margin-left: -2px; font-size: 11.5px; font-weight: 400; color: var(--muted); }
+/* Con el cierre son cinco: cada paso ocupa lo que dice y las líneas reparten el resto. En un panel angosto los
+   detalles de los pasos se van (queda el del cierre) y, más angosto aún, también el del cierre. */
+.ix-progress { container-type: inline-size; }
+.ix-progress:has(.ix-step-end) li:not(.ix-step-end) { flex: 1 1 auto; }
+.ix-progress:has(.ix-step-end) li::after { min-width: 12px; }
+.ix-progress .ix-step-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 960px) { .ix-progress li:not(.ix-step-end) > .ix-step-detail { display: none; } }
+@container (max-width: 700px) { .ix-progress .ix-step-detail { display: none; } }
+[data-state="skip"] > .ix-step-detail { color: inherit; }
 
 /* Filtros de la línea de tiempo, con su conteo. */
 .ix-filters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 18px 0 18px; }
@@ -528,6 +553,12 @@ html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
   .ix-progress li > * { display: none; }
   .ix-progress li[data-state="done"] { border-top-color: var(--ok); }
   .ix-progress li[data-state="now"] { border-top-color: var(--accent-fill); }
+  .ix-progress li.ix-step-end { display: none; }
+  .ix-progress li[data-state="skip"] {
+    border-top: 0; padding-top: 4px;
+    background: repeating-linear-gradient(90deg, var(--dash) 0 5px, transparent 5px 9px) top / 100% 2px no-repeat;
+  }
+  .ix-progress li[data-state="partial"] { border-top-color: var(--border); border-image: linear-gradient(90deg, var(--run) 0 33%, var(--border) 33%) 1; }
   .ix-progress-note {
     display: flex; align-items: center; gap: 8px; margin: 0; padding: 12px 14px 14px;
     border: 1px solid var(--border); border-top: 0; border-radius: 0 0 12px 12px; background: var(--panel);
@@ -537,6 +568,14 @@ html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
   .ix-pn-steps svg { width: 14px; height: 14px; color: var(--ok); }
   .ix-pn-steps b { color: var(--text); font-weight: 600; }
   .ix-pn-count { font: 12px var(--mono); }
+  .ix-progress-note:has(.ix-pn-why:not([hidden])) { flex-wrap: wrap; row-gap: 4px; }
+  .ix-pn-end { width: 15px; height: 15px; flex: none; border-radius: 50%; display: grid; place-items: center; color: var(--panel); background: var(--ok); }
+  .ix-pn-end[data-state="stop"] { background: var(--muted); }
+  .ix-pn-steps .ix-pn-end svg { width: 11px; height: 11px; color: inherit; }
+  .ix-pn-end[data-state="end"] + b { color: var(--ok); }
+  .ix-pn-why { flex-basis: 100%; font-size: 12px; color: color-mix(in srgb, var(--muted) 75%, transparent); }
+  .ix-ci-bar i[data-state="skip"] { background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--muted) 40%, transparent) 0 4px, transparent 4px 7px); }
+  .ix-ci-bar i[data-state="partial"] { background: linear-gradient(90deg, var(--run) 0 33%, var(--border) 33%); }
   .ix-m-answer {
     display: grid; gap: 12px; margin-top: 12px; padding: 14px;
     border-radius: 12px; background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);

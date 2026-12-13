@@ -127,7 +127,8 @@ class Store:
             """SELECT s.*, COALESCE(SUM(e.type != 'slack.progress'), 0) AS events, MAX(e.ts) AS last_event_at,
                       MAX(e.id) AS last_event_id,
                       COALESCE(SUM(e.type IN ('query.failed', 'query.rejected')), 0) AS errors,
-                      COALESCE(MAX(e.type = 'slack'), 0) AS slack
+                      COALESCE(MAX(e.type = 'slack'), 0) AS slack,
+                      COALESCE(MAX(e.type = 'draft'), 0) AS drafted
                FROM sessions s LEFT JOIN events e ON e.session_id = s.id
                GROUP BY s.id
                ORDER BY COALESCE(MAX(e.ts), s.created_at) DESC, COALESCE(MAX(e.id), 0) DESC, s.id DESC"""

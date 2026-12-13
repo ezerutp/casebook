@@ -54,6 +54,7 @@ const session = (() => {
         s.last_event_id = ev.id;
         if (ev.type === "query.failed" || ev.type === "query.rejected") s.errors += 1;
         if (ev.type === "slack") s.slack = 1;
+        if (ev.type === "draft") s.drafted = 1;
         store.touch("sessions");
       }
     }
