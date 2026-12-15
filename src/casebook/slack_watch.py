@@ -419,6 +419,152 @@ def clean(polled: Any) -> dict[str, list[dict[str, Any]]]:
     }
 
 
+MESSAGE_HEADER = re.compile(r"(?m)^=== Message from (.+?) \(([A-Za-z0-9]+)\) at .*? ===\s*$")
+FILE_ENTRY = re.compile(r"([^,()]+?)\s*\(ID:\s*([A-Z][A-Z0-9]{5,})(?:,\s*([^,)]+))?[^)]*\)")
+REQUEST_HINTS = re.compile(
+    r"[?¿]|\b(?:ayuda|ayúdame|ayudame|apoyo|soporte|support|help|please|por favor|puedes|podr[ií]as?|podr[ií]an|"
+    r"pueden|revisa(?:r|n)?|checa(?:r)?|mira(?:r)?|confirm(?:a|ar)|explica(?:r)?|indica(?:r)?|dime|necesito|"
+    r"necesitamos|problema|issue|error|falla|fallo|failed|failing|bug|broken|no funciona|no me|no puedo|"
+    r"can you|could you|would you|why|how|what|when|where|which|is it|does it|do you|any idea)\b", re.I)
+NO_REQUEST_HINTS = re.compile(r"^\s*(?:gracias|thanks|thank you|ok|okay|listo|perfecto|resuelto|done|great|genial)\b", re.I)
+
+
+def looks_like_request(text: str) -> bool:
+    """Clasifica un mensaje como pedido/aviso sin llamar al modelo: una pregunta o un pedido directo pide algo;
+    un aviso o un agradecimiento seco, no."""
+    if NO_REQUEST_HINTS.search(text) and not re.search(r"[?¿]", text):
+        return False
+    return bool(REQUEST_HINTS.search(text))
+
+
+def _content_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, dict) and isinstance(block.get("text"), str):
+                parts.append(block["text"])
+            elif isinstance(block, str):
+                parts.append(block)
+        return "\n".join(parts)
+    return ""
+
+
+def channel_page(content: Any) -> tuple[str, str] | None:
+    """La respuesta cruda de slack_read_channel: (texto de mensajes, información de paginación). None si el
+    resultado no tiene ese formato (error del conector, texto plano o una versión distinta de la tool)."""
+    text = _content_text(content)
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("messages"), str):
+        return None
+    return data["messages"], str(data.get("pagination_info") or "")
+
+
+def parse_channel_messages(text: str, oldest: float | None = None, latest: float | None = None) -> list[dict[str, Any]]:
+    """Los mensajes de nivel superior del formato detallado de slack_read_channel, sin pasar por el modelo.
+    Cada bloque empieza con `=== Message from Nombre <correo> (U…) at fecha ===`; el texto va citado con `> ` y
+    al final vienen Thread, Reactions y Files. Los bots se descartan y is_request se decide con una regla local."""
+    blocks = list(MESSAGE_HEADER.finditer(text))
+    out: list[dict[str, Any]] = []
+    for i, match in enumerate(blocks):
+        sender, user_id = match.group(1).strip(), match.group(2).strip()
+        end = blocks[i + 1].start() if i + 1 < len(blocks) else len(text)
+        body = text[match.end():end].splitlines()
+        ts = None
+        preview_lines: list[str] = []
+        files: list[dict[str, str]] = []
+        in_meta = False
+        for line in body:
+            if ts is None:
+                found_ts = re.match(r"^\s*(?:>\s*)?Message TS:\s*(\S+)\s*$", line)
+                if found_ts:
+                    ts = found_ts.group(1)
+                    continue
+            quoted = line[2:] if line.startswith("> ") else line[1:] if line.startswith(">") else line
+            meta = re.match(r"^(Thread|Reactions|Files|Edited):\s*(.*)$", quoted)
+            if meta:
+                in_meta = True
+                if meta.group(1) == "Files":
+                    for fm in FILE_ENTRY.finditer(meta.group(2)):
+                        files.append({"id": fm.group(2), "name": fm.group(1).strip(),
+                                      "mimetype": (fm.group(3) or "").strip()})
+                    known = {f["id"] for f in files}
+                    for fid in re.findall(r"ID:\s*(F[A-Z0-9]{6,})", meta.group(2)):
+                        if fid not in known:
+                            files.append({"id": fid, "name": "", "mimetype": ""})
+                continue
+            if not in_meta:
+                preview_lines.append(quoted)
+        if not ts or not TS.match(ts):
+            continue
+        if oldest is not None and float(ts) < oldest:
+            continue
+        if latest is not None and float(ts) >= latest:
+            continue
+        name = sender.split("<", 1)[0].strip() or sender
+        if user_id.startswith("B") or re.search(r"\bbot\b", sender, re.I):
+            continue
+        preview = plain("\n".join(preview_lines).strip())[:MAX_PREVIEW]
+        out.append({"ts": ts, "user_id": user_id, "user_name": name, "is_bot": False,
+                    "is_request": looks_like_request(preview), "preview": preview, "files": files})
+    return out
+
+
+def channel_finished(pagination_info: str, text: str) -> bool:
+    """Si la página recibida es la última. Solo se corta con una señal explícita («no more»): ante la duda se deja
+    que el modelo termine y se usa su resultado estructurado de siempre."""
+    low = pagination_info.lower()
+    return "no more" in low or not text.strip()
+
+
+class ChannelCollector:
+    """Escucha los eventos de `claude -p` mientras lee un canal: cada página que devuelve slack_read_channel se
+    traduce al instante con parse_channel_messages y se avisa a on_page; cuando la última llega, done=True para
+    cortar el proceso sin esperar a que el modelo reescriba todo en el JSON final."""
+
+    def __init__(self, oldest: float, latest: float, on_page: Callable[[list[dict[str, Any]]], None] | None = None):
+        self.oldest, self.latest = oldest, latest
+        self.on_page = on_page
+        self.messages: dict[str, dict[str, Any]] = {}
+        self.got_page = False
+        self.done = False
+        self._tools: dict[str, str] = {}
+
+    def on_event(self, event: dict[str, Any]) -> None:
+        kind = event.get("type")
+        if kind == "assistant":
+            for item in (event.get("message") or {}).get("content") or []:
+                if isinstance(item, dict) and item.get("type") == "tool_use" and item.get("id"):
+                    self._tools[str(item["id"])] = str(item.get("name") or "")
+        elif kind == "user":
+            for item in (event.get("message") or {}).get("content") or []:
+                if not isinstance(item, dict) or item.get("type") != "tool_result":
+                    continue
+                if self._tools.get(str(item.get("tool_use_id") or "")) != SLACK + "slack_read_channel":
+                    continue
+                page = channel_page(item.get("content"))
+                if page is None:
+                    continue
+                text, pagination = page
+                for m in parse_channel_messages(text, self.oldest, self.latest):
+                    self.messages[m["ts"]] = m
+                self.got_page = True
+                if self.on_page:
+                    self.on_page(self.sorted_messages())
+                if channel_finished(pagination, text):
+                    self.done = True
+
+    def sorted_messages(self) -> list[dict[str, Any]]:
+        return sorted(self.messages.values(), key=lambda m: _ts(m["ts"]))
+
+    def result(self) -> dict[str, Any]:
+        return {"messages": self.sorted_messages(), "replies": []}
+
+
 def tracked_threads(state: dict[str, Any]) -> list[tuple[str, str]]:
     """(thread_ts, último ts visto) de los hilos más recientes en seguimiento."""
     threads = sorted(state.get("threads", {}).items(), key=lambda kv: kv[1]["at"], reverse=True)
@@ -698,13 +844,16 @@ class ClaudeError(Exception):
 
 def run_claude(prompt: str, model: str, schema: dict[str, Any], allowed: tuple[str, ...], timeout: int,
                proc_holder: Callable[[subprocess.Popen | None], None] | None = None,
-               effort: str | None = None, on_event: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+               effort: str | None = None, on_event: Callable[[dict[str, Any]], None] | None = None,
+               stop: Callable[[], bool] | None = None,
+               early_output: Callable[[], dict[str, Any]] | None = None) -> dict[str, Any]:
     """Corre `claude -p` con salida estructurada y devuelve structured_output. effort: el --effort (None = el de
-    fábrica de Claude Code). on_event: recibe en vivo cada evento del modelo (stream-json), para mostrar el avance."""
+    fábrica de Claude Code). on_event: recibe en vivo cada evento del modelo (stream-json), para mostrar el avance.
+    stop: si devuelve True tras un evento, se corta el proceso sin esperar el JSON final y se devuelve early_output."""
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     # dontAsk: lo que no está en --allowedTools se niega sin preguntar, aunque la config del usuario tenga otro modo.
     denied = DENIED_TOOLS + secret_denials(allowed)
-    stream = on_event is not None
+    stream = on_event is not None or stop is not None
     command = ["claude", "-p", prompt, "--model", model, "--output-format", "stream-json" if stream else "json",
                "--json-schema", json.dumps(schema), "--no-session-persistence", "--permission-mode", "dontAsk",
                "--allowedTools", ",".join(allowed), "--disallowedTools", ",".join(denied)]
@@ -719,8 +868,19 @@ def run_claude(prompt: str, model: str, schema: dict[str, Any], allowed: tuple[s
         raise ClaudeError(f"no pude correr `claude`: {exc}", "claude") from None
     if proc_holder:
         proc_holder(proc)
+    stopped = [False]
+
+    def handle_event(event: dict[str, Any]) -> None:
+        try:
+            if on_event:
+                on_event(event)
+        finally:
+            if stop is not None and not stopped[0] and stop():
+                stopped[0] = True
+                kill_group(proc)
+
     try:
-        out, err = read_stream(proc, timeout, on_event) if on_event else proc.communicate(timeout=timeout)
+        out, err = read_stream(proc, timeout, handle_event) if stream else proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         kill_group(proc)
         proc.wait() if stream else proc.communicate()
@@ -728,6 +888,10 @@ def run_claude(prompt: str, model: str, schema: dict[str, Any], allowed: tuple[s
     finally:
         if proc_holder:
             proc_holder(None)
+    if stopped[0]:
+        if early_output:
+            return early_output()
+        raise ClaudeError("la lectura se cortó antes de terminar", "interrupted")
     try:
         data = json.loads(out)
     except ValueError:
@@ -1038,7 +1202,9 @@ class SlackWatcher:
 
     def _call(self, prompt: str, model: str, schema: dict[str, Any], allowed: tuple[str, ...],
               timeout: int, effort: str | None = None,
-              on_event: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+              on_event: Callable[[dict[str, Any]], None] | None = None,
+              stop: Callable[[], bool] | None = None,
+              early_output: Callable[[], dict[str, Any]] | None = None) -> dict[str, Any]:
         """`claude -p` con el diagnóstico del conector: si el modelo no encontró Slack se pregunta a `claude mcp get`
         (sin tokens). Conectado → un reintento (a veces tarda en cargar); sin autorizar o ausente → ese error."""
         current: list = []
@@ -1047,6 +1213,10 @@ class SlackWatcher:
                 kwargs: dict[str, Any] = {"effort": effort}
                 if on_event:
                     kwargs["on_event"] = on_event
+                if stop:
+                    kwargs["stop"] = stop
+                if early_output:
+                    kwargs["early_output"] = early_output
                 return self.runner(prompt, model, schema, allowed, timeout, lambda p: self._hold(p, current),
                                    **kwargs)
             except ClaudeError as exc:
@@ -1285,24 +1455,41 @@ class SlackWatcher:
             stale = (revalidate and bool(entry) and entry["status"] == "done" and latest > now
                      and now - entry["at"] > DAY_TTL_S)
             if entry is None or (entry["status"] != "searching" and (refresh or stale)):
-                entry = self._days[key] = {"status": "searching", "messages": (entry or {}).get("messages", []),
-                                           "at": now}
-                threading.Thread(target=self._read_day, args=(key, oldest, latest), daemon=True,
+                previous = (entry or {}).get("messages", [])
+                entry = self._days[key] = {"status": "searching", "messages": previous, "at": now}
+                threading.Thread(target=self._read_day, args=(key, oldest, latest, previous), daemon=True,
                                  name="slack-day").start()
             result = dict(entry)
         jobs = read_state().get("jobs", {})
         result["messages"] = [{**m, "job": jobs.get(m["ts"])} for m in result["messages"]]
         return result
 
-    def _read_day(self, key: str, oldest: float, latest: float) -> None:
+    def _day_page(self, key: str, messages: list[dict[str, Any]]) -> None:
+        """Una página nueva del día: se muestra ya en el visor mientras se piden las siguientes."""
+        with self._days_lock:
+            entry = self._days.get(key)
+            if entry is not None and entry.get("status") == "searching":
+                entry["messages"] = messages
+
+    def _read_day(self, key: str, oldest: float, latest: float,
+                  previous: list[dict[str, Any]] | None = None) -> None:
         try:
             if not self.cfg.slack_channel_id:
                 raise ClaudeError("no hay canal configurado: [slack] channel_id en el pack o en Ajustes → Slack",
                                   "channel")
+            # Cada página que devuelve slack_read_channel se parsea al llegar; si la última ya vino, run_claude
+            # corta el proceso sin esperar el JSON final del modelo (ahorra la reescritura completa del día).
+            collector = ChannelCollector(oldest, latest, on_page=lambda msgs: self._day_page(key, msgs))
             found = self._call(day_prompt(self.cfg.slack_channel_id, f"{oldest:.6f}", f"{latest:.6f}"),
-                               self.cfg.slack_poll_model, POLL_SCHEMA, READ_TOOLS, DAY_TIMEOUT_S)
-            people = [m for m in clean(found)["messages"] if not m.get("is_bot") and oldest <= float(m["ts"]) < latest]
-            messages = sorted(people, key=lambda m: _ts(m["ts"]))
+                               self.cfg.slack_poll_model, POLL_SCHEMA, READ_TOOLS, DAY_TIMEOUT_S,
+                               on_event=collector.on_event, stop=lambda: collector.done,
+                               early_output=collector.result)
+            if collector.got_page:
+                messages = collector.sorted_messages()
+            else:  # la tool respondió en otro formato: queda el resultado estructurado del modelo
+                people = [m for m in clean(found)["messages"]
+                          if not m.get("is_bot") and oldest <= float(m["ts"]) < latest]
+                messages = sorted(people, key=lambda m: _ts(m["ts"]))
             entry = {"status": "done", "messages": messages, "at": time.time()}
         except ClaudeError as exc:
             entry = {"status": "error", "error": error_info(exc.code, str(exc)), "at": time.time()}
@@ -1312,7 +1499,7 @@ class SlackWatcher:
         with self._days_lock:
             if entry["status"] == "error":
                 # Si falla al volver a leer, la lista anterior sigue sirviendo: se ve y se puede analizar desde ella.
-                entry["messages"] = (self._days.get(key) or {}).get("messages", [])
+                entry["messages"] = previous if previous is not None else (self._days.get(key) or {}).get("messages", [])
             self._days[key] = entry
 
     def analyze_message(self, ts: str, reanalyze: bool = False) -> dict[str, Any]:

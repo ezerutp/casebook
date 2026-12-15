@@ -90,11 +90,14 @@ class FakeRunner:
         self.calls = []
         self.events = list(events)  # lo que "hace" el modelo: se manda a on_event antes de devolver
 
-    def __call__(self, prompt, model, schema, allowed, timeout, holder=None, effort=None, on_event=None):
+    def __call__(self, prompt, model, schema, allowed, timeout, holder=None, effort=None, on_event=None,
+                 stop=None, early_output=None):
         self.calls.append({"prompt": prompt, "model": model, "allowed": allowed, "effort": effort,
                            "streamed": on_event is not None})
         for event in self.events if on_event else ():
             on_event(event)
+            if stop and stop():
+                return early_output() if early_output else None
         result = self.results.pop(0)
         if isinstance(result, Exception):
             raise result
@@ -1475,6 +1478,34 @@ def test_run_claude_streams_events_and_returns_the_final_result(monkeypatch):
     assert [e["type"] for e in got] == ["assistant", "assistant"]  # sin la línea rota ni el resultado
 
 
+def test_run_claude_stops_on_demand_and_returns_the_early_output(monkeypatch):
+    lines = [json.dumps(raw_tool_use("t1")), json.dumps(raw_tool_result("t1", RAW_DAY_PAGE))]
+    killed = []
+    seen = {}
+
+    class Proc:
+        returncode = -9
+        pid = 12345
+
+        def __init__(self, command, **kw):
+            seen["command"] = command
+            self.stdout = iter(line + "\n" for line in lines)
+            self.stderr = type("E", (), {"read": staticmethod(lambda: "")})()
+
+        def wait(self, timeout=None):
+            return -9
+
+    monkeypatch.setattr(slack_watch.subprocess, "Popen", Proc)
+    monkeypatch.setattr(slack_watch, "kill_group", lambda proc: killed.append(proc.pid))
+    collector = slack_watch.ChannelCollector(DAY[0], DAY[1])
+    got = slack_watch.run_claude("p", "haiku", slack_watch.POLL_SCHEMA, slack_watch.READ_TOOLS, 10,
+                                 on_event=collector.on_event, stop=lambda: collector.done,
+                                 early_output=collector.result)
+    assert seen["command"][seen["command"].index("--output-format") + 1] == "stream-json"
+    assert killed == [12345]
+    assert [m["ts"] for m in got["messages"]] == ["50000.000001", "50000.000003"]
+
+
 # --- elegir un mensaje de un día ---------------------------------------------------------------------------------
 
 DAY = (1000.0, 1000.0 + 86400)  # un día pasado (en segundos epoch): su lista se guarda
@@ -1482,6 +1513,117 @@ DAY = (1000.0, 1000.0 + 86400)  # un día pasado (en segundos epoch): su lista s
 
 def day_list(*messages):
     return {"messages": list(messages), "replies": []}
+
+
+RAW_DAY_PAGE = """Channel: #soporte (C1)
+
+=== Message from Ana <ana@acme.test> (U1) at 2026-12-14 10:00:00 -05 ===
+Message TS: 50000.000001
+> Hey team, could you please check this?
+> Second line
+> Thread: 2 replies (latest: 2026-12-14 10:05:00 -05)
+> Reactions: eyes (1)
+> Files: image.png (ID: F0CS1BE1GR5, image/png, 82.2 KB), log.txt (ID: F0CSGHCPA1G, text/plain, 1 KB)
+
+=== Message from Bot <bot@acme.test> (B1) at 2026-12-14 10:02:00 -05 ===
+Message TS: 50000.000002
+> Deploy finished
+
+=== Message from Luis <luis@acme.test> (U2) at 2026-12-14 10:06:00 -05 ===
+Message TS: 50000.000003
+> Gracias!
+"""
+
+
+def raw_tool_use(use_id="t1"):
+    return {"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": use_id, "name": slack_watch.SLACK + "slack_read_channel", "input": {}}]}}
+
+
+def raw_tool_result(use_id, messages, pagination="There are no more messages available.\n"):
+    payload = json.dumps({"messages": messages, "pagination_info": pagination})
+    return {"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": use_id, "content": [{"type": "text", "text": payload}]}]}}
+
+
+def test_parse_channel_messages_reads_the_detailed_output_without_the_model():
+    got = slack_watch.parse_channel_messages(RAW_DAY_PAGE, 49000.0, 51000.0)
+    assert [m["ts"] for m in got] == ["50000.000001", "50000.000003"]  # el bot y lo de fuera del rango no van
+    ana, luis = got
+    assert (ana["user_id"], ana["user_name"], ana["is_request"]) == ("U1", "Ana", True)
+    assert ana["preview"] == "Hey team, could you please check this?\nSecond line"  # sin Thread/Reactions/Files
+    assert ana["files"] == [{"id": "F0CS1BE1GR5", "name": "image.png", "mimetype": "image/png"},
+                            {"id": "F0CSGHCPA1G", "name": "log.txt", "mimetype": "text/plain"}]
+    assert luis["is_request"] is False  # un agradecimiento no es un pedido
+    assert slack_watch.parse_channel_messages(RAW_DAY_PAGE, 51000.0, 52000.0) == []
+
+
+def test_channel_collector_emits_each_page_and_stops_on_the_last_one():
+    pages = []
+    collector = slack_watch.ChannelCollector(0.0, 1e9, on_page=lambda msgs: pages.append([m["ts"] for m in msgs]))
+    first = """Channel: #soporte (C1)
+
+=== Message from Ana <ana@acme.test> (U1) at 2026-12-14 10:00:00 -05 ===
+Message TS: 50000.000001
+> Primero
+"""
+    second = """Channel: #soporte (C1)
+
+=== Message from Luis <luis@acme.test> (U2) at 2026-12-14 10:01:00 -05 ===
+Message TS: 50000.000002
+> Segundo
+"""
+    collector.on_event(raw_tool_use("t1"))
+    collector.on_event(raw_tool_result("t1", first, "Next cursor: abc\n"))
+    assert collector.got_page and not collector.done and pages == [["50000.000001"]]
+    collector.on_event(raw_tool_use("t2"))
+    collector.on_event(raw_tool_result("t2", second))
+    assert collector.done and pages[-1] == ["50000.000001", "50000.000002"]
+    assert [m["ts"] for m in collector.result()["messages"]] == ["50000.000001", "50000.000002"]
+
+
+def test_day_messages_uses_pages_as_they_arrive_and_cuts_the_process(tmp_path):
+    runner = FakeRunner(day_list(msg("50000.000009")), events=[raw_tool_use("t1"), raw_tool_result("t1", RAW_DAY_PAGE)])
+    w, _ = watcher(tmp_path, runner)
+    w.day_messages(*DAY)
+    assert wait_until(lambda: w.day_messages(*DAY)["status"] == "done")
+    done = w.day_messages(*DAY)
+    assert [m["ts"] for m in done["messages"]] == ["50000.000001", "50000.000003"]
+    # Cortó con la última página: no esperó el resultado estructurado del modelo (la lista de resultados quedó
+    # sin consumir).
+    assert runner.calls[0]["streamed"] and len(runner.results) == 1
+
+
+def test_day_messages_keeps_the_partial_list_while_more_pages_come(tmp_path):
+    import threading
+
+    gate = threading.Event()
+    started = threading.Event()
+
+    class PagedRunner:
+        def __call__(self, prompt, model, schema, allowed, timeout, holder=None, effort=None, on_event=None,
+                     stop=None, early_output=None):
+            on_event(raw_tool_use("t1"))
+            on_event(raw_tool_result("t1", RAW_DAY_PAGE, "Next cursor: abc\n"))
+            started.set()
+            gate.wait(2)
+            on_event(raw_tool_use("t2"))
+            on_event(raw_tool_result("t2", """Channel: #soporte (C1)
+
+=== Message from Luz <luz@acme.test> (U3) at 2026-12-14 11:00:00 -05 ===
+Message TS: 50000.000004
+> ¿Pueden revisar esto?
+"""))
+            return early_output()
+
+    w, _ = watcher(tmp_path, PagedRunner())
+    w.day_messages(*DAY)
+    assert started.wait(2)
+    partial = w.day_messages(*DAY)
+    assert partial["status"] == "searching" and [m["ts"] for m in partial["messages"]] == ["50000.000001", "50000.000003"]
+    gate.set()
+    assert wait_until(lambda: w.day_messages(*DAY)["status"] == "done")
+    assert [m["ts"] for m in w.day_messages(*DAY)["messages"]] == ["50000.000001", "50000.000003", "50000.000004"]
 
 
 def test_day_prompt_reads_the_whole_range_with_pages():

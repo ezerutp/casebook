@@ -121,8 +121,9 @@ lo trae el pack, y los demás ajustes están en **Ajustes → Slack**). Mientras
   aunque la vigilancia esté apagada. Si ese mensaje ya está analizado o en curso, no lo repite: te lleva a esa
   sesión. Sí reintenta uno que falló o que quedó sin analizar por el tope.
 - **Elegir un mensaje…** (botón del panel) abre una ventana para escoger qué mensaje analizar: eliges el día (hoy por
-  defecto; con flechas o el calendario), el visor lee los mensajes de ese día (lo hace Claude por el conector: tarda
-  unos 15 a 40 segundos; un día pasado queda guardado) y cada uno muestra su estado. «Analizar» lo encola como
+  defecto; con flechas o el calendario), el visor lee los mensajes de ese día por el conector de Slack (los va
+  mostrando apenas llegan, sin esperar a que el modelo reescriba la lista; un día pasado queda guardado) y cada uno
+  muestra su estado. «Analizar» lo encola como
   cualquier pedido; uno ya analizado ofrece «Ver sesión» y «Reanalizar», que lo vuelve a investigar completo en la
   misma sesión y dice si cambia la conclusión. «Solo pedidos» oculta avisos y agradecimientos.
 - **Errores:** el panel muestra un título corto y qué hacer («El conector de Slack no está disponible» → `/mcp` →

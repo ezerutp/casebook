@@ -79,7 +79,7 @@ const slackPick = (() => {
     box.className = "pick-loading";
     box.innerHTML = `<div class="pick-loading-head"><span class="run-orb" aria-hidden="true"></span><div>
         <strong>Leyendo los mensajes del día…</strong>
-        <p>Los trae Claude por el conector de Slack: suele tardar entre 15 y 40 segundos.</p></div></div>
+        <p>Los trae el conector de Slack y van apareciendo mientras llegan.</p></div></div>
       <ol class="pick-ghosts" aria-hidden="true"><li></li><li></li><li></li></ol>`;
     body.replaceChildren(box);
   }
@@ -127,7 +127,9 @@ const slackPick = (() => {
     if (data.status === "searching") {
       const note = document.createElement("p");
       note.className = "pick-reloading";
-      note.innerHTML = `<span class="run-orb" aria-hidden="true"></span>Volviendo a leer el día…`;
+      const count = all.length;
+      note.innerHTML = `<span class="run-orb" aria-hidden="true"></span>Leyendo el día… `
+        + `${count} ${count === 1 ? "mensaje" : "mensajes"} hasta ahora`;
       parts.unshift(note);
     }
     body.replaceChildren(...parts);
