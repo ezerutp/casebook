@@ -105,7 +105,9 @@ Si el pack activo pide una versión más nueva que la que eliges, `update` no la
 app no cargaría sus fuentes): instala antes un pack que la acepte o repite con `--forzar`.
 
 Todos vuelven a copiar la extensión de Chrome si está registrada, y no abren el asistente. Después reinicia Claude
-Code (o `/mcp` → reconectar casebook) y recarga el visor. Tus sesiones, conocimiento y credenciales no se tocan.
+Code (o `/mcp` → reconectar casebook) y reinicia el visor (`casebook stop` y vuelve a abrir `casebook start`; si lo
+sirve Claude Code, reinicia Claude Code): recargar la pestaña no reinicia el servidor. Tus sesiones, conocimiento y
+credenciales no se tocan.
 En modo desarrollo no hacen falta: basta `git pull`.
 
 ## Comandos

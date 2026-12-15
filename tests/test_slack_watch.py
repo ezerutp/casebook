@@ -1,5 +1,7 @@
 """Vigilancia de Slack: qué se analiza, el estado, los análisis y que nunca se permita escribir en Slack."""
+import io
 import json
+import queue
 import subprocess
 
 import pytest
@@ -1504,6 +1506,83 @@ def test_run_claude_stops_on_demand_and_returns_the_early_output(monkeypatch):
     assert seen["command"][seen["command"].index("--output-format") + 1] == "stream-json"
     assert killed == [12345]
     assert [m["ts"] for m in got["messages"]] == ["50000.000001", "50000.000003"]
+
+
+def test_persistent_reader_reuses_the_process_interrupts_and_closes(monkeypatch):
+    class Lines:
+        def __init__(self):
+            self.q = queue.Queue()
+
+        def put(self, line):
+            self.q.put(line + "\n")
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            item = self.q.get()
+            if item is None:
+                raise StopIteration
+            return item
+
+    class Stdin:
+        def __init__(self, proc):
+            self.proc = proc
+            self.sent = []
+
+        def write(self, text):
+            for line in text.splitlines():
+                if not line.strip():
+                    continue
+                obj = json.loads(line)
+                self.sent.append(obj)
+                if obj.get("type") == "user":
+                    self.proc.stdout.put(json.dumps(raw_tool_use("t1")))
+                    self.proc.stdout.put(json.dumps(raw_tool_result("t1", RAW_DAY_PAGE)))
+                elif obj.get("type") == "control_request":
+                    self.proc.stdout.put(json.dumps({"type": "result", "is_error": False, "result": ""}))
+
+        def flush(self):
+            pass
+
+        def close(self):
+            pass
+
+    class Proc:
+        def __init__(self, command, **kw):
+            seen.append(command)
+            self.pid = 12345
+            self.returncode = None
+            self.stderr = io.StringIO()
+            self.stdout = Lines()
+            self.stdin = Stdin(self)
+            procs.append(self)
+
+        def poll(self):
+            return self.returncode
+
+        def kill(self):
+            self.killed = True
+            self.returncode = -9
+            self.stdout.q.put(None)
+
+    seen, procs = [], []
+    monkeypatch.setattr(slack_watch.subprocess, "Popen", Proc)
+    monkeypatch.setattr(slack_watch, "kill_group", lambda p: p.kill())
+
+    reader = slack_watch.PersistentReader("haiku", slack_watch.READ_TOOLS, ("Bash",))
+    for _ in range(2):
+        collector = slack_watch.ChannelCollector(DAY[0], DAY[1])
+        result = reader.read("lee el día", collector.on_event, lambda: collector.done, 5)
+        assert result["type"] == "result" and collector.got_page and collector.done
+        assert [m["ts"] for m in collector.sorted_messages()] == ["50000.000001", "50000.000003"]
+    assert len(procs) == 1  # el segundo día reutiliza el mismo proceso y su conector ya cargado
+    command = seen[0]
+    assert command[command.index("--input-format") + 1] == "stream-json"
+    assert "--json-schema" not in command and command[command.index("--effort") + 1] == "low"
+    assert any(obj.get("request", {}).get("subtype") == "interrupt" for obj in procs[0].stdin.sent)
+    reader.close()
+    assert procs[0].killed and reader._proc is None
 
 
 # --- elegir un mensaje de un día ---------------------------------------------------------------------------------

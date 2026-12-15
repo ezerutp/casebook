@@ -343,6 +343,10 @@ def create_app(store: Store, cfg: Config | None = None, served_by: str = "viewer
         from .. import slack_watch
 
         config.refresh(cfg)
+        watcher = getattr(app.state, "watcher", None)
+        warm = getattr(watcher, "warm_day_reader", None)
+        if warm is not None:
+            warm()  # el panel se refresca al abrir el visor: deja listo el lector de días
         return slack_watch.status(cfg)
 
     @app.post("/api/slack/analyze-latest", dependencies=[Depends(require_viewer)], status_code=202)

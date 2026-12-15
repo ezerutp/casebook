@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import queue
 import re
 import signal
 import subprocess
@@ -632,6 +633,16 @@ def day_prompt(channel_id: str, oldest: str, latest: str) -> str:
     ])
 
 
+def day_read_prompt(channel_id: str, oldest: str, latest: str) -> str:
+    """Para el lector persistente: solo pide las páginas; el vigilante parsea la respuesta cruda de la tool."""
+    return "\n".join([
+        *READER_RULES,
+        f"Llama a {SLACK}slack_read_channel con channel_id={channel_id}, oldest=\"{oldest}\", latest=\"{latest}\", "
+        "limit=100 y response_format=\"detailed\". Si la respuesta trae un cursor o páginas pendientes, pide las "
+        "páginas que falten hasta cubrir todo el rango. No resumas ni analices; cuando termines responde solo OK.",
+    ])
+
+
 def thread_prompt(channel_id: str, thread_ts: str, oldest: str) -> str:
     return "\n".join([
         *READER_RULES,
@@ -1059,6 +1070,183 @@ def kill_group(proc: subprocess.Popen) -> None:
             pass
 
 
+class ReaderBusy(Exception):
+    """El lector persistente ya está atendiendo otra lectura."""
+
+
+class PersistentReader:
+    """Un `claude -p` que queda vivo entre lecturas de días de Slack.
+
+    Arrancarlo cuesta ~6 s (Node + conector MCP); reutilizarlo deja cada día en ~2 s. Se le habla por
+    `--input-format stream-json`: un turno por día, se corta con una petición `interrupt` apenas llegó la última
+    página (no hace falta esperar el texto final del modelo) y se cierra si queda ocioso o cambia el modelo."""
+
+    MAX_TURNS = 8
+    IDLE_S = 600
+
+    def __init__(self, model: str, allowed: tuple[str, ...], denied: tuple[str, ...], effort: str = "low"):
+        self.model = model
+        self.allowed = allowed
+        self.denied = denied
+        self.effort = effort
+        self._proc: subprocess.Popen | None = None
+        self._queue: queue.Queue = queue.Queue()
+        self._stderr: list[str] = []
+        self._turns = 0
+        self._last_used = 0.0
+        self._request_id = 0
+        self._lock = threading.RLock()
+        self._turn_lock = threading.Lock()
+
+    def _command(self) -> list[str]:
+        command = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                   "--model", self.model, "--no-session-persistence", "--permission-mode", "dontAsk",
+                   "--allowedTools", ",".join(self.allowed), "--disallowedTools", ",".join(self.denied)]
+        if self.effort:
+            command += ["--effort", self.effort]
+        return command
+
+    def _alive_locked(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
+    def _spawn_locked(self) -> None:
+        WORK_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            proc = subprocess.Popen(self._command(), cwd=WORK_DIR, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True, bufsize=1, start_new_session=True)
+        except OSError as exc:
+            raise ClaudeError(f"no pude correr `claude`: {exc}", "claude") from None
+        self._proc = proc
+        self._queue = queue.Queue()
+        self._stderr = []
+        self._turns = 0
+        self._last_used = time.monotonic()
+        q = self._queue
+
+        def read_out() -> None:
+            try:
+                for line in proc.stdout:
+                    try:
+                        q.put(("event", json.loads(line)))
+                    except ValueError:
+                        continue
+            except Exception:  # el proceso murió: se avisa al turno con el EOF
+                pass
+            finally:
+                q.put(("eof", proc))
+
+        def read_err() -> None:
+            try:
+                for line in proc.stderr:
+                    self._stderr.append(line)
+                    if len(self._stderr) > 40:
+                        del self._stderr[:10]
+            except Exception:
+                pass
+
+        threading.Thread(target=read_out, daemon=True, name="claude-reader-out").start()
+        threading.Thread(target=read_err, daemon=True, name="claude-reader-err").start()
+
+    def _reset_locked(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    kill_group(proc)
+            except Exception:
+                pass
+            try:
+                if proc.stdin:
+                    proc.stdin.close()
+            except Exception:
+                pass
+
+    def start(self) -> None:
+        with self._lock:
+            if not self._alive_locked():
+                self._reset_locked()
+                self._spawn_locked()
+
+    def busy(self) -> bool:
+        return self._turn_lock.locked()
+
+    def maybe_close_idle(self) -> None:
+        with self._lock:
+            if self._proc is not None and not self._turn_lock.locked() and time.monotonic() - self._last_used > self.IDLE_S:
+                self._reset_locked()
+
+    def close(self) -> None:
+        with self._lock:
+            self._reset_locked()
+
+    def _send(self, proc: subprocess.Popen, payload: dict[str, Any]) -> None:
+        try:
+            proc.stdin.write(json.dumps(payload) + "\n")
+            proc.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError, AttributeError) as exc:
+            raise ClaudeError(f"no pude hablar con `claude -p`: {exc}", "claude") from None
+
+    def read(self, prompt: str, on_event: Callable[[dict[str, Any]], None],
+             stop: Callable[[], bool], timeout: int) -> dict[str, Any]:
+        """Un turno: manda el prompt, escucha eventos hasta `result`; si stop() se cumple, interrumpe al modelo."""
+        if not self._turn_lock.acquire(blocking=False):
+            raise ReaderBusy()
+        try:
+            with self._lock:
+                if not self._alive_locked() or self._turns >= self.MAX_TURNS:
+                    self._reset_locked()
+                    self._spawn_locked()
+                proc = self._proc
+                q = self._queue
+                self._turns += 1
+                self._request_id += 1
+                request_id = f"interrupt-{self._request_id}"
+            self._send(proc, {"type": "user", "message": {"role": "user",
+                                                          "content": [{"type": "text", "text": prompt}]}})
+            deadline = time.monotonic() + timeout
+            interrupted = False
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    with self._lock:
+                        self._reset_locked()
+                    raise ClaudeError(f"`claude -p` no terminó en {timeout} s", "timeout")
+                try:
+                    kind, item = q.get(timeout=remaining)
+                except queue.Empty:
+                    with self._lock:
+                        self._reset_locked()
+                    raise ClaudeError(f"`claude -p` no terminó en {timeout} s", "timeout") from None
+                if kind == "eof":
+                    with self._lock:
+                        detail = "".join(self._stderr)[-1500:].strip()
+                        self._reset_locked()
+                    if detail:
+                        raise ClaudeError(f"`claude -p` terminó antes de responder: {detail}", classify(detail))
+                    raise ClaudeError("`claude -p` terminó antes de responder", "claude")
+                event = item
+                if event.get("type") == "result":
+                    self._last_used = time.monotonic()
+                    if event.get("is_error") and not interrupted:
+                        text = str(event.get("result") or "")
+                        with self._lock:
+                            self._reset_locked()
+                        raise ClaudeError(text[:1500] or "`claude -p` no devolvió el resultado", classify(text))
+                    return event
+                try:
+                    on_event(event)
+                finally:
+                    if not interrupted and stop():
+                        interrupted = True
+                        try:
+                            self._send(proc, {"type": "control_request", "request_id": request_id,
+                                              "request": {"subtype": "interrupt"}})
+                        except ClaudeError:
+                            pass
+        finally:
+            self._turn_lock.release()
+
+
 # --- notificaciones de Slack ---------------------------------------------------------------------------------
 
 
@@ -1151,6 +1339,8 @@ class SlackWatcher:
         self._explicit_start_ts: float | None = None
         self._days: dict[str, dict[str, Any]] = {}  # las listas de mensajes por día que pidió el visor
         self._days_lock = threading.Lock()
+        self._reader_lock = threading.Lock()
+        self._day_reader: PersistentReader | None = None
         self.listener = NotificationListener(self.notified, lambda: self.cfg.slack_channel_name,
                                              self._listener_state, lambda: self.cfg.slack_watch)
 
@@ -1174,8 +1364,36 @@ class SlackWatcher:
         self.listener.stop()
         with self._wake:
             self._wake.notify_all()
+        with self._reader_lock:
+            if self._day_reader is not None:
+                self._day_reader.close()
         for proc in list(self._procs):
             kill_group(proc)
+
+    def _persistent_day_reader(self) -> PersistentReader | None:
+        """El lector persistente solo se usa con el runner real; los tests con un runner falso siguen el camino simple."""
+        if self.runner is not run_claude:
+            return None
+        model = self.cfg.slack_poll_model
+        with self._reader_lock:
+            if self._day_reader is None or self._day_reader.model != model:
+                if self._day_reader is not None:
+                    self._day_reader.close()
+                self._day_reader = PersistentReader(
+                    model, READ_TOOLS, DENIED_TOOLS + secret_denials(READ_TOOLS))
+            return self._day_reader
+
+    def warm_day_reader(self) -> None:
+        """Deja el proceso de `claude` listo cuando el visor consulta el panel de Slack, antes de abrir el día."""
+        if not self.cfg.slack_channel_id:
+            return
+        reader = self._persistent_day_reader()
+        if reader is None:
+            return
+        try:
+            reader.start()
+        except Exception:  # precalentar nunca puede romper el panel; la lectura real mostrará el error
+            log.debug("vigilancia de Slack: no pude precalentar el lector de días", exc_info=True)
 
     def _hold(self, proc: subprocess.Popen | None, current: list) -> None:
         if proc is not None:
@@ -1316,6 +1534,9 @@ class SlackWatcher:
         was_enabled = False
         while not self._stop.is_set():
             config.refresh(self.cfg)
+            with self._reader_lock:
+                if self._day_reader is not None:
+                    self._day_reader.maybe_close_idle()
             now = time.monotonic()
             if not self.cfg.slack_watch:
                 self._notified_at, backup_due = None, None
@@ -1477,19 +1698,42 @@ class SlackWatcher:
             if not self.cfg.slack_channel_id:
                 raise ClaudeError("no hay canal configurado: [slack] channel_id en el pack o en Ajustes → Slack",
                                   "channel")
-            # Cada página que devuelve slack_read_channel se parsea al llegar; si la última ya vino, run_claude
-            # corta el proceso sin esperar el JSON final del modelo (ahorra la reescritura completa del día).
+            # Cada página que devuelve slack_read_channel se parsea al llegar. Con el lector persistente, el
+            # proceso de Claude ya está caliente y se interrumpe al recibir la última página.
             collector = ChannelCollector(oldest, latest, on_page=lambda msgs: self._day_page(key, msgs))
-            found = self._call(day_prompt(self.cfg.slack_channel_id, f"{oldest:.6f}", f"{latest:.6f}"),
-                               self.cfg.slack_poll_model, POLL_SCHEMA, READ_TOOLS, DAY_TIMEOUT_S,
-                               on_event=collector.on_event, stop=lambda: collector.done,
-                               early_output=collector.result)
-            if collector.got_page:
-                messages = collector.sorted_messages()
-            else:  # la tool respondió en otro formato: queda el resultado estructurado del modelo
-                people = [m for m in clean(found)["messages"]
-                          if not m.get("is_bot") and oldest <= float(m["ts"]) < latest]
-                messages = sorted(people, key=lambda m: _ts(m["ts"]))
+            messages: list[dict[str, Any]] | None = None
+            reader = self._persistent_day_reader()
+            if reader is not None and not reader.busy():
+                try:
+                    result = reader.read(
+                        day_read_prompt(self.cfg.slack_channel_id, f"{oldest:.6f}", f"{latest:.6f}"),
+                        collector.on_event, lambda: collector.done, DAY_TIMEOUT_S)
+                    if collector.got_page:
+                        messages = collector.sorted_messages()
+                    else:
+                        text = str(result.get("result") or "")
+                        raise ClaudeError(text[:1500] or "`claude -p` no llamó a slack_read_channel",
+                                          classify(text) if text else "other")
+                except ReaderBusy:
+                    pass  # otra lectura usa el proceso: esta va por el camino normal
+                except ClaudeError as exc:
+                    if self._stop.is_set():
+                        raise ClaudeError("Se interrumpió al cerrar el visor", "interrupted") from None
+                    if exc.code in ("timeout", "claude"):
+                        raise
+                    log.info("vigilancia de Slack: lector persistente falló (%s); reintento normal", exc)
+                    reader.close()
+            if messages is None:
+                found = self._call(day_prompt(self.cfg.slack_channel_id, f"{oldest:.6f}", f"{latest:.6f}"),
+                                   self.cfg.slack_poll_model, POLL_SCHEMA, READ_TOOLS, DAY_TIMEOUT_S,
+                                   on_event=collector.on_event, stop=lambda: collector.done,
+                                   early_output=collector.result)
+                if collector.got_page:
+                    messages = collector.sorted_messages()
+                else:  # la tool respondió en otro formato: queda el resultado estructurado del modelo
+                    people = [m for m in clean(found)["messages"]
+                              if not m.get("is_bot") and oldest <= float(m["ts"]) < latest]
+                    messages = sorted(people, key=lambda m: _ts(m["ts"]))
             entry = {"status": "done", "messages": messages, "at": time.time()}
         except ClaudeError as exc:
             entry = {"status": "error", "error": error_info(exc.code, str(exc)), "at": time.time()}

@@ -115,7 +115,9 @@ El instalador no usa sudo y se puede correr de nuevo cuando quieras. Los pasos d
   para probar tus cambios sin pasar a modo desarrollo.
 
 Todos vuelven a copiar la extensión de Chrome si está registrada. Después reinicia Claude Code (o reconecta el MCP
-con `/mcp`) y recarga el visor. No abren el asistente: para cambiar agentes, skills o el pack, `./install.sh`.
+con `/mcp`) y el visor: si lo sirve `casebook start`, ciérralo con `casebook stop` y vuelve a abrirlo (recargar la
+pestaña no reinicia el servidor); si lo sirve Claude Code, basta con reiniciar Claude Code. No abren el asistente:
+para cambiar agentes, skills o el pack, `./install.sh`.
 En modo desarrollo no hacen falta: el paquete es editable y basta `git pull`.
 
 **Modo desarrollo:** elegirlo en el menú (o `./install.sh --dev`) instala en modo editable desde el repo (`.venv` del repo, y las skills
