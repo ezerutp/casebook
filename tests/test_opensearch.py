@@ -4,7 +4,7 @@ import anyio
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from casebook import guards
+from casebook import USER_AGENT, guards
 from casebook.backends import opensearch as backend
 from casebook.config import Config
 from casebook.events import Recorder
@@ -248,6 +248,7 @@ def _client_with_responses(monkeypatch, responses):
 
     def handler(request):
         assert request.url.host == "127.0.0.1" and request.headers["host"].startswith("vpc-acme-prod")
+        assert request.headers["user-agent"] == USER_AGENT
         item = queue.pop(0)
         if isinstance(item, Exception):
             raise item

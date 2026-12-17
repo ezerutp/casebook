@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 import anyio
 import httpx
 
-from .. import credentials
+from .. import USER_AGENT, credentials
 from ..backends.errors import BackendError, SessionExpired
 from ..backends.opensearch import OpenSearchClient, OpenSearchError
 from ..backends.tunnel import SshTunnel
@@ -147,7 +147,7 @@ class DirectClient:
 
     async def request(self, method: str, path: str, body: dict | None = None, timeout: float = 60) -> Any:
         headers, basic = self._auth()
-        headers["content-type"] = "application/json"
+        headers.update({"content-type": "application/json", "user-agent": USER_AGENT})
         base, extensions = self.url, {}
         if self.ssh_host:
             port = await anyio.to_thread.run_sync(_tunnel(self.ssh_host, self.host, self.port).ensure)

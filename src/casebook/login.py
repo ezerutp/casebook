@@ -9,7 +9,7 @@ from typing import Callable
 
 import httpx
 
-from . import credentials, systems
+from . import USER_AGENT, credentials, systems
 from .config import Config
 from .systems import System
 
@@ -36,7 +36,7 @@ def validate_os(cfg: Config, env: str, cookie: str) -> Validation:
         with httpx.Client(timeout=15) as client:
             resp = client.get(
                 f"https://127.0.0.1:{target.tunnel_port}/_dashboards/api/v1/configuration/account",
-                headers={"host": target.domain, "cookie": cookie},
+                headers={"host": target.domain, "cookie": cookie, "user-agent": USER_AGENT},
                 extensions={"sni_hostname": target.domain},
             )
     except httpx.HTTPError as exc:

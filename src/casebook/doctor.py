@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from . import config, credentials, session_log, systems
+from . import USER_AGENT, config, credentials, session_log, systems
 from .backends import os_tunnel
 from .config import Config
 
@@ -102,7 +102,9 @@ def check_opensearch(cfg: Config, env: str, heal: bool = True) -> list[Check]:
     try:
         with httpx.Client(timeout=15) as client:
             resp = client.get(
-                url, headers={"host": target.domain, "cookie": cookie}, extensions={"sni_hostname": target.domain}
+                url,
+                headers={"host": target.domain, "cookie": cookie, "user-agent": USER_AGENT},
+                extensions={"sni_hostname": target.domain},
             )
     except httpx.TimeoutException:
         checks.append(Check(name, FAIL, f"OpenSearch no respondió a tiempo por el túnel `{target.ssh_host}`; corre `casebook doctor` de nuevo"))

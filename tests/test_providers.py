@@ -7,7 +7,7 @@ import httpx
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from casebook import config, credentials, doctor, providers, systems
+from casebook import USER_AGENT, config, credentials, doctor, providers, systems
 from casebook.backends.errors import BackendError, SessionExpired
 from casebook.config import Config, DbCredentials
 from casebook.events import Recorder
@@ -158,6 +158,7 @@ def test_direct_api_key_and_doctor(direct):
     (check,) = provider.doctor_checks()
     assert check.status == doctor.OK and "OpenSearch 2.11.0" in check.detail
     assert seen[-1].headers["authorization"] == "ApiKey k1"
+    assert seen[-1].headers["user-agent"] == USER_AGENT
 
 
 def test_direct_without_auth_needs_no_login(direct):

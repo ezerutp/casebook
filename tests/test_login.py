@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from casebook import login, systems
+from casebook import USER_AGENT, login, systems
 from casebook.backends import os_tunnel
 from casebook.config import Config
 from demo_pack import acme as _acme
@@ -78,6 +78,13 @@ def test_browser_os_saves_rotated_cookie(monkeypatch, saved):
     monkeypatch.setattr(browser_login, 'capture_session', lambda url, cookie_url, accept, **kw: accept(GOOD))
     assert login.login_browser(acme(), system('os-archive')) == 0
     assert login.credentials.parse_cookie(saved['os-archive'])['ACCESS-TOKEN'] == 'rotated'
+
+
+def test_os_validation_sends_browser_user_agent(monkeypatch):
+    seen = []
+    api(monkeypatch, lambda request: seen.append(request.headers["user-agent"]) or httpx.Response(200, json={}))
+    assert login.validate_os(acme(), "prod", GOOD).ok
+    assert seen == [USER_AGENT]
 
 
 @pytest.mark.parametrize('failure', ['timeout', 'cancel', 'browser'])

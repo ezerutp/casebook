@@ -1,6 +1,7 @@
 import socket
 import subprocess
 
+from casebook import USER_AGENT
 from casebook.backends import os_tunnel
 from casebook.backends.os_tunnel import ssh_pids as real_ssh_pids
 from casebook.backends.os_tunnel import state as real_state  # antes de que conftest lo reemplace
@@ -45,6 +46,7 @@ def test_doctor_checks_opensearch_session_through_tunnel(monkeypatch):
     def handler(request):
         seen["url"], seen["host"] = str(request.url), request.headers["host"]
         seen["sni"] = request.extensions.get("sni_hostname")
+        seen["user_agent"] = request.headers["user-agent"]
         return httpx.Response(200, json={})
 
     real = httpx.Client
@@ -55,6 +57,7 @@ def test_doctor_checks_opensearch_session_through_tunnel(monkeypatch):
     assert [c.status for c in checks] == ["ok", "ok"]
     assert seen["url"].startswith("https://127.0.0.1:9123/_dashboards/api/v1/configuration/account")
     assert seen["host"] == seen["sni"] == acme().opensearch["prod"].domain
+    assert seen["user_agent"] == USER_AGENT
 
 
 def test_doctor_reports_missing_conversions_login_without_opening_tunnel(monkeypatch):

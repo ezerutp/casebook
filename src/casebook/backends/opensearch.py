@@ -15,7 +15,7 @@ from urllib.parse import quote
 import anyio
 import httpx
 
-from .. import credentials, session_log, systems
+from .. import USER_AGENT, credentials, session_log, systems
 from ..config import Config
 from ..doctor import set_cookies
 from . import os_tunnel
@@ -97,6 +97,7 @@ class OpenSearchClient:
                     headers={
                         "host": self.target.domain,
                         "cookie": cookie,
+                        "user-agent": USER_AGENT,
                         "osd-xsrf": "true",
                         "content-type": "application/json",
                     },
